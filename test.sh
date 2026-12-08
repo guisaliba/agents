@@ -67,7 +67,7 @@ static_checks() {
     'grep -q "^$(python3 -B "$0" env-value "$1" WORKER_SMOKE_ALIAS)	" "$2"' \
     "$HELPER" "$REPO_DIR/claude/worker/provider.env" "$REPO_DIR/claude/worker/models.tsv"
 
-  expect "roster rows have four fields and unique aliases" python3 -B - "$REPO_DIR/claude/worker/models.tsv" <<'PY'
+  expect "roster rows have six fields, a known backend, and unique aliases" python3 -B - "$REPO_DIR/claude/worker/models.tsv" <<'PY'
 import sys
 seen = set()
 for line in open(sys.argv[1], encoding="utf-8"):
@@ -75,11 +75,24 @@ for line in open(sys.argv[1], encoding="utf-8"):
     if not line.strip() or line.startswith("#"):
         continue
     fields = line.split("\t")
-    if len(fields) != 4 or fields[0] in seen or not fields[3].isdigit():
-        raise SystemExit(1)
+    if len(fields) != 6 or fields[0] in seen:
+        raise SystemExit(f"bad row: {line!r}")
+    _alias, backend, _model, effort, _family, allowance = fields
+    # A claude row has the provider default effort and a dollar allowance; a
+    # codex row has a Codex reasoning effort and the ChatGPT plan limits.
+    if backend == "claude" and (effort != "-" or not allowance.isdigit()):
+        raise SystemExit(f"bad claude row: {line!r}")
+    if backend == "codex" and (effort not in {"low", "medium", "high", "xhigh", "max", "ultra"} or allowance != "-"):
+        raise SystemExit(f"bad codex row: {line!r}")
+    if backend not in {"claude", "codex"}:
+        raise SystemExit(f"unknown backend: {line!r}")
     seen.add(fields[0])
 raise SystemExit(0 if seen else 1)
 PY
+  expect "the codex smoke alias is a codex row of the roster" bash -c \
+    'alias="$(sed -n "s/^CODEX_SMOKE_ALIAS=\"\(.*\)\"$/\1/p" "$0")"; grep -q "^$alias	codex	" "$1"' \
+    "$REPO_DIR/bin/claude-worker" "$REPO_DIR/claude/worker/models.tsv"
+  expect "worker_run.py compiles" python3 -B -m py_compile "$REPO_DIR/lib/worker_run.py"
 
   expect "every worker/ role in pstack-models.md exists in the roster" python3 -B - \
     "$REPO_DIR/claude/rules/pstack-models.md" "$REPO_DIR/claude/worker/models.tsv" <<'PY'
@@ -243,7 +256,7 @@ worker_fixtures() {
   mkdir -p "$doctor"
   printf '%s\n' '#!/usr/bin/env bash' 'printf "99.0.0 (Claude Code)\\n"' >"$doctor/claude"
   chmod +x "$doctor/claude"
-  printf 'fixture\tfixture-model\tfixture\t1\n' >"$doctor/roster.tsv"
+  printf 'fixture\tclaude\tfixture-model\t-\tfixture\t1\n' >"$doctor/roster.tsv"
   printf '{"data":[{"id":"fixture-model"}]}\n' >"$doctor/models.json"
   cat >"$doctor/provider.env" <<EOF
 WORKER_MODELS_URL=file://$doctor/models.json
@@ -277,7 +290,7 @@ ok    claude version 99.0.0 (Claude Code) is $doctor_min or newer
 ok    Claude Code sandbox commands for read-only seats (bash)
 ok    worker profile $profile/settings.json
 ok    provider API key available through claude-worker-key (value not shown)
-ok    every roster model id is in the provider model list
+ok    every claude-backend roster model id is in the provider model list
 All checks passed.
 EOF
   expect "doctor prints every passing check and hides the provider key" bash -c \
@@ -291,12 +304,12 @@ ok    claude version 99.0.0 (Claude Code) is $doctor_min or newer
 ok    Claude Code sandbox commands for read-only seats (bash)
 ok    worker profile $profile/settings.json
 FAIL  provider API key available through claude-worker-key (value not shown)
-FAIL  every roster model id is in the provider model list
+FAIL  every claude-backend roster model id is in the provider model list
 2 check(s) failed.
 EOF
   expect "doctor names a failed key check and preserves the failure count" bash -c \
     '[[ "$0" == 1 ]] && cmp -s "$1" "$2"' "$doctor_status" "$doctor/fail.expected" "$doctor/fail.out"
-  printf 'absent\tabsent-model\tfixture\t1\n' >>"$doctor/roster.tsv"
+  printf 'absent\tclaude\tabsent-model\t-\tfixture\t1\n' >>"$doctor/roster.tsv"
   run_doctor >"$doctor/missing.out" 2>&1 || true
   expect "doctor keeps the diagnostics that a check prints on stderr" \
     grep -qx "  missing ids: absent-model" "$doctor/missing.out"
@@ -470,7 +483,127 @@ assert os.path.realpath(sys.argv[2]) in deny and os.path.realpath(sys.argv[3] + 
   expect "usage aggregates the ledger" bash -c \
     'env HOME="$0" XDG_STATE_HOME="$0/.local/state" "$1/bin/claude-worker" usage | grep -q "^worker/glm-5.3"' "$home" "$REPO_DIR"
   expect "models names the provider and lists the roster with the worker/ prefix" bash -c \
-    'out="$("$0/bin/claude-worker" models)"; grep -q "^provider: opencode-go" <<<"$out" && grep -q "^worker/kimi-k3.1	kimi-k3.1-pro	kimi" <<<"$out"' "$REPO_DIR"
+    'out="$("$0/bin/claude-worker" models)"; grep -q "^provider: opencode-go" <<<"$out" && grep -q "^worker/kimi-k3.1	claude	kimi-k3.1-pro	-	kimi" <<<"$out" && grep -q "^worker/sol-high	codex	gpt-6.2-sol	high	gpt" <<<"$out"' "$REPO_DIR"
+}
+
+# --- codex backend fixtures -------------------------------------------------
+
+make_fake_codex() {
+  local path="$1" log_dir="$2" mode_file="$3"
+  {
+    printf '%s\n' '#!/usr/bin/env bash' \
+      '# Fake codex for claude-worker fixtures. Events follow codex exec --json (codex-cli 0.174.0).' \
+      "log_dir='$log_dir'" "mode_file='$mode_file'"
+    cat <<'FAKE'
+mode="$(cat "$mode_file" 2>/dev/null || echo ok)"
+if [[ "$1 $2" == "login status" ]]; then
+  [[ "$mode" == nologin ]] && { echo "Not logged in"; exit 1; }
+  echo "Logged in using ChatGPT"; exit 0
+fi
+printf '%s\n' "$@" >"$log_dir/argv"
+env | sort >"$log_dir/env"
+cat >"$log_dir/stdin"
+printf '%s\n' "$PWD" >"$log_dir/cwd"
+last=""
+while [[ $# -gt 0 ]]; do
+  [[ "$1" == --output-last-message ]] && last="$2"
+  shift
+done
+printf '%s\n' '{"type":"thread.started","thread_id":"t-fixture"}' '{"type":"turn.started"}'
+case "$mode" in
+  ok|unclaimed)
+    printf 'fixed\n' >fix.py
+    printf '%s\n' '{"type":"item.completed","item":{"id":"item_1","type":"command_execution","command":"bash -lc '"'"'python3 -m pytest -q'"'"'","aggregated_output":"1 passed","exit_code":0,"status":"completed"}}'
+    changed="fix.py"; [[ "$mode" == unclaimed ]] && changed="none"
+    printf '**Result**: done.\n\n**Evidence**: `python3 -m pytest -q` printed 1 passed.\n\n**Changed files**: %s\n\n**Open points**: none.\n' "$changed" >"$last"
+    printf '%s\n' '{"type":"item.completed","item":{"id":"item_2","type":"agent_message","text":"see last message"}}' \
+      '{"type":"turn.completed","usage":{"input_tokens":900,"cached_input_tokens":600,"output_tokens":70,"reasoning_output_tokens":30}}' ;;
+  e2e)
+    sed -i.orig 's/a - b/a + b/' calc.py && rm -f calc.py.orig
+    printf '%s\n' '{"type":"item.completed","item":{"id":"item_1","type":"command_execution","command":"bash -lc '"'"'python3 -m unittest -q'"'"'","aggregated_output":"OK","exit_code":0,"status":"completed"}}'
+    printf '**Result**: fixed add.\n\n**Evidence**: `python3 -m unittest -q` printed OK.\n\n**Changed files**: calc.py\n\n**Open points**: none.\n' >"$last"
+    printf '%s\n' '{"type":"turn.completed","usage":{"input_tokens":10,"cached_input_tokens":0,"output_tokens":5}}' ;;
+  fail)
+    printf '%s\n' '{"type":"error","message":"unexpected status 401 Unauthorized"}' '{"type":"turn.failed","error":{"message":"401"}}'
+    exit 1 ;;
+esac
+FAKE
+  } >"$path"
+  chmod +x "$path"
+}
+
+codex_fixtures() {
+  printf '\n== claude-worker codex backend fixtures\n'
+  local dir="$FIXTURE_ROOT/codex"
+  local home="$dir/home" logs="$dir/logs" repo="$dir/repo" work="$dir/work" runs="$dir/runs"
+  mkdir -p "$home" "$logs" "$repo" "$runs" "$dir/tmp"
+  git -C "$repo" init -q
+  git -C "$repo" -c user.email=fixture@example.com -c user.name=fixture commit -q --allow-empty -m init
+  git -C "$repo" worktree add -q --detach "$work"
+  make_fake_codex "$dir/codex" "$logs" "$dir/mode"
+  printf 'Fix the fixture test. Read %s first.\n' "$REPO_DIR/README.md" >"$runs/brief.md"
+
+  run_codex_worker() {
+    env HOME="$home" XDG_STATE_HOME="$home/.local/state" CLAUDE_WORKER_CODEX_BIN="$dir/codex" TMPDIR="$dir/tmp" \
+      CODEX_HOME="$home/.codex" CLAUDECODE=1 ANTHROPIC_API_KEY=sk-coordinator OPENCODE_API_KEY=sk-provider \
+      "$REPO_DIR/bin/claude-worker" "$@"
+  }
+
+  local status=0
+  echo ok >"$dir/mode"
+  run_codex_worker run --model worker/sol-high --dir "$work" --brief "$runs/brief.md" --report "$runs/report.md" >/dev/null 2>&1 || status=$?
+  expect "a codex write run exits 0" test "$status" -eq 0
+  cp "$logs/argv" "$logs/argv.write"
+  expect "a codex write run uses codex exec with JSONL events and no persisted session" bash -c \
+    '[[ "$(head -1 "$0")" == exec ]] && grep -qx -- --json "$0" && grep -qx -- --ephemeral "$0"' "$logs/argv"
+  expect "a codex write run resolves the alias to the model id and the reasoning effort" bash -c \
+    'grep -A1 -x -- --model "$0" | grep -qx gpt-6.2-sol && grep -qx "model_reasoning_effort=\"high\"" "$0"' "$logs/argv"
+  expect "a codex write run uses workspace-write with network, never asks, and skips the user config" bash -c \
+    'grep -A1 -x -- --sandbox "$0" | grep -qx workspace-write && grep -qx "sandbox_workspace_write.network_access=true" "$0" &&
+      grep -qx "approval_policy=\"never\"" "$0" && grep -qx -- --ignore-user-config "$0"' "$logs/argv"
+  expect "a codex write run works in --dir" bash -c \
+    '[[ "$(cat "$0")" == "$(cd "$1" && pwd -P)" ]] && grep -A1 -x -- --cd "$2" | grep -qx "$(cd "$1" && pwd -P)"' "$logs/cwd" "$work" "$logs/argv"
+  expect "the codex brief starts with the worker contract and holds the brief" bash -c \
+    '[[ "$(head -1 "$0")" == "$(head -1 "$1")" ]] && grep -qF "Fix the fixture test." "$0"' "$logs/stdin" "$REPO_DIR/claude/worker/contract.md"
+  expect "a codex seat gets CODEX_HOME and no Claude or provider variable" bash -c \
+    'grep -qx "CODEX_HOME=$1" "$0" && ! grep -qE "^(CLAUDECODE|ANTHROPIC_API_KEY|CLAUDE_CONFIG_DIR|CLAUDE_WORKER_CONFIG_DIR|OPENCODE_API_KEY)=" "$0"' \
+    "$logs/env" "$home/.codex"
+  expect "the codex report is the last message" file_contains "$runs/report.md" '**Changed files**: fix.py'
+  expect "codex meta records backend, effort, usage, and the commands that ran" python3 -B -c '
+import json, sys
+m = json.load(open(sys.argv[1]))
+assert m["backend"] == "codex" and m["effort"] == "high" and m["family"] == "gpt" and m["succeeded"]
+assert m["usage"]["input_tokens"] == 900 and m["usage"]["cache_read_input_tokens"] == 600
+assert m["commands"]["total"] == 1 and m["commands"]["failed"] == 0 and m["session_id"] == "t-fixture"' "$runs/report.md.meta.json"
+  expect "the ledger records the codex run" file_contains "$home/.local/state/claude-worker/runs.tsv" $'worker/sol-high\tgpt-6.2-sol\twrite\tyes'
+
+  status=0
+  run_codex_worker run --model worker/astra-xhigh --dir "$repo" --brief "$runs/brief.md" --report "$runs/judge.md" --readonly >/dev/null 2>&1 || status=$?
+  expect "a codex readonly run uses the read-only sandbox and no network setting" bash -c \
+    '[[ "$0" == 0 ]] && grep -A1 -x -- --sandbox "$1" | grep -qx read-only && ! grep -q network_access "$1" &&
+      grep -qx "model_reasoning_effort=\"xhigh\"" "$1"' "$status" "$logs/argv"
+  git -C "$repo" clean -qfd
+
+  status=0
+  run_codex_worker run --model worker/sol-high --dir "$repo" --brief "$runs/brief.md" --report "$runs/main.md" >/dev/null 2>&1 || status=$?
+  expect "a codex write run in the main working tree exits 2" test "$status" -eq 2
+
+  echo fail >"$dir/mode"; status=0
+  run_codex_worker run --model worker/sol-high --dir "$work" --brief "$runs/brief.md" --report "$runs/failed.md" >/dev/null 2>&1 || status=$?
+  expect "a failed codex turn exits 1 and writes a placeholder report" bash -c \
+    '[[ "$0" == 1 ]] && grep -q "worker produced no report" "$1"' "$status" "$runs/failed.md"
+
+  echo nologin >"$dir/mode"; status=0
+  run_codex_worker run --model worker/sol-high --dir "$work" --brief "$runs/brief.md" --report "$runs/nologin.md" >"$runs/nologin.out" 2>&1 || status=$?
+  expect "a codex seat without a Codex login exits 3 and names the login command" bash -c \
+    '[[ "$0" == 3 ]] && grep -q "codex login --device-auth" "$1"' "$status" "$runs/nologin.out"
+  status=0
+  env HOME="$home" XDG_STATE_HOME="$home/.local/state" CLAUDE_WORKER_CODEX_BIN="$dir/absent-codex" \
+    "$REPO_DIR/bin/claude-worker" run --model worker/sol-high --dir "$work" --brief "$runs/brief.md" --report "$runs/nobin.md" >"$runs/nobin.out" 2>&1 || status=$?
+  expect "a codex seat without a codex executable exits 3 and names the install command" bash -c \
+    '[[ "$0" == 3 ]] && grep -q "npm install -g @openai/codex" "$1"' "$status" "$runs/nobin.out"
+
+  echo ok >"$dir/mode"
 }
 
 # --- apply.sh fixtures (offline functions only) ---------------------------
@@ -877,6 +1010,7 @@ assert json.load(open(sys.argv[1]))["enabledPlugins"]["cc-plugin-you-should-know
 static_checks
 helper_fixtures
 worker_fixtures
+codex_fixtures
 apply_fixtures
 key_source_fixtures
 cloud_fixtures
