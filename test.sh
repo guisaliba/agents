@@ -604,7 +604,7 @@ assert r["passed"] and r["cost"]["commands"] == 1' "$runs/report.md.eval.json"
   git -C "$work" clean -qfd
 
   status=0
-  run_codex_worker run --model worker/astra-xhigh --dir "$repo" --brief "$runs/brief.md" --report "$runs/judge.md" --readonly >/dev/null 2>&1 || status=$?
+  CLAUDE_WORKER_SANDBOX_COMMANDS=bash run_codex_worker run --model worker/astra-xhigh --dir "$repo" --brief "$runs/brief.md" --report "$runs/judge.md" --readonly >/dev/null 2>&1 || status=$?
   expect "a codex readonly run uses the read-only sandbox and no network setting" bash -c \
     '[[ "$0" == 0 ]] && grep -A1 -x -- --sandbox "$1" | grep -qx read-only && ! grep -q network_access "$1" &&
       grep -qx "model_reasoning_effort=\"xhigh\"" "$1"' "$status" "$logs/argv"
