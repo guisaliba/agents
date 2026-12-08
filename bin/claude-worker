@@ -331,9 +331,9 @@ command_run() {
     fail_usage "unknown worker alias: $alias. Run: claude-worker models"
   IFS=$'\t' read -r backend model_id effort family <<<"$resolved"
 
-  local mode=write sandbox=false
+  local mode="write" sandbox=false
   if [[ "$readonly" == true ]]; then
-    mode=readonly
+    mode="readonly"
     require_sandbox
     sandbox=true
   fi
