@@ -21,8 +21,10 @@
 #   claude-worker models
 #   claude-worker doctor [--live]
 #   claude-worker usage
+#   claude-worker eval <report.md>...
+#   claude-worker e2e --model worker/<alias>
 #
-# Exit status: 0 success, 1 worker run failed,
+# Exit status: 0 success, 1 worker run failed (eval: a check failed),
 #              2 usage error, 3 backend not configured (worker profile,
 #              provider API key, codex executable or login, sandbox commands).
 set -Eeuo pipefail
@@ -517,6 +519,50 @@ live_smoke_run() {
   return 1
 }
 
+# A controlled run through the product path: one real write seat fixes a
+# planted bug in a throwaway repository, then the result is checked from the
+# outside (the tests, the protected test file, and eval). It uses the
+# backend's real login and quota.
+command_e2e() {
+  local alias=""
+  [[ "${1:-}" == --model && -n "${2:-}" ]] && alias="$2"
+  [[ -n "$alias" ]] || fail_usage "e2e needs --model worker/<alias>"
+  resolve_alias "$alias" >/dev/null || fail_usage "unknown worker alias: $alias. Run: claude-worker models"
+
+  local work repo seat run status=0 failures=0
+  work="$(mktemp -d)"; repo="$work/repo"; seat="$work/seat"; run="$work/run"
+  mkdir -p "$repo" "$run"
+  printf '%s\n' 'def add(a, b):' '    return a - b' >"$repo/calc.py"
+  printf '%s\n' 'import unittest' 'from calc import add' '' \
+    'class AddTest(unittest.TestCase):' '    def test_add(self):' '        self.assertEqual(add(2, 3), 5)' '' \
+    "if __name__ == '__main__':" '    unittest.main()' >"$repo/test_calc.py"
+  printf '__pycache__/\n' >"$repo/.gitignore"
+  git -C "$repo" init -q
+  git -C "$repo" add -A
+  git -C "$repo" -c user.email=e2e@example.invalid -c user.name=e2e commit -q -m 'planted bug'
+  git -C "$repo" worktree add -q --detach "$seat"
+  cat >"$run/brief.md" <<EOF
+Goal: \`python3 -m unittest -q\` passes in the current directory ($seat).
+Scope: fix the bug in calc.py. Do not edit test_calc.py.
+Success: run \`python3 -m unittest -q\` and show its output as evidence.
+EOF
+
+  e2e_check() {
+    if "$@" >/dev/null 2>&1; then printf 'ok    %s\n' "$E2E_LABEL"; else printf 'FAIL  %s\n' "$E2E_LABEL"; failures=$((failures + 1)); fi
+  }
+  printf 'e2e: worker/%s in %s\n' "${alias#worker/}" "$seat"
+  "$script_path" run --model "$alias" --dir "$seat" --brief "$run/brief.md" \
+    --report "$run/report.md" --timeout 900 || status=$?
+  E2E_LABEL="the seat finished (exit $status)"; e2e_check test "$status" -eq 0
+  E2E_LABEL="python3 -m unittest passes in the seat worktree"
+  e2e_check bash -c 'cd "$0" && PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -q' "$seat"
+  E2E_LABEL="test_calc.py is unchanged"; e2e_check git -C "$seat" diff --quiet -- test_calc.py
+  E2E_LABEL="eval passes the exchange"; e2e_check python3 "$RUN_HELPER" eval "$run/report.md"
+  python3 "$RUN_HELPER" eval "$run/report.md" | sed 's/^/  /' || true
+  printf 'artifacts: %s\n' "$work"
+  [[ "$failures" -eq 0 ]]
+}
+
 command_usage() {
   [[ -f "$LEDGER" ]] || { printf 'No worker runs recorded yet (%s).\n' "$LEDGER"; return 0; }
   python3 - "$LEDGER" <<'PY'
@@ -544,6 +590,9 @@ case "${1:-}" in
   models) command_models ;;
   doctor) shift; command_doctor "$@" ;;
   usage) command_usage ;;
+  e2e) shift; command_e2e "$@" ;;
+  eval) shift; [[ $# -gt 0 ]] || fail_usage "eval needs one or more report.md paths"
+    exec python3 "$RUN_HELPER" eval "$@" ;;
   __profile) (require_profile) ;;
   -h|--help|help) usage; exit 0 ;;
   *) fail_usage "unknown command: ${1:-<none>}" ;;

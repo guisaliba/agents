@@ -79,7 +79,13 @@ Do this in place of one Agent tool call.
    key, the `codex` executable or its login, or the sandbox commands (`bwrap`
    and `socat` on Linux). Read `report.md` and `report.md.meta.json` for each
    seat.
-5. **Own the result.** Treat each report like a subagent result. Review the
+5. **Score.** Run `claude-worker eval <report.md>...` on the panel's reports.
+   It scores each exchange from files and Git state only: the run result,
+   the brief paths, the report sections, the claimed changed files against
+   the worktree, and (codex) the commands that the report cites against the
+   commands that ran. A `fail` line is a fact about that seat. Name it in your
+   summary and weigh the seat's report with it.
+6. **Own the result.** Treat each report like a subagent result. Review the
    worktree diff yourself and write your own summary. Do not pass a report
    through.
 

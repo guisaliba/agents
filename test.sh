@@ -578,6 +578,32 @@ assert m["commands"]["total"] == 1 and m["commands"]["failed"] == 0 and m["sessi
   expect "the ledger records the codex run" file_contains "$home/.local/state/claude-worker/runs.tsv" $'worker/sol-high\tgpt-6.2-sol\twrite\tyes'
 
   status=0
+  run_codex_worker eval "$runs/report.md" >"$runs/eval.out" 2>&1 || status=$?
+  expect "eval passes a grounded codex report whose changed files match the worktree" bash -c \
+    '[[ "$0" == 0 ]] && grep -q "^PASS  6/6  worker/sol-high (codex, write)" "$1"' "$status" "$runs/eval.out"
+  expect "eval writes a machine-readable result next to the report" python3 -B -c '
+import json, sys
+r = json.load(open(sys.argv[1]))
+assert r["passed"] and r["cost"]["commands"] == 1' "$runs/report.md.eval.json"
+
+  git -C "$work" clean -qfd
+  echo unclaimed >"$dir/mode"; status=0
+  run_codex_worker run --model worker/sol-high --dir "$work" --brief "$runs/brief.md" --report "$runs/report.md" >/dev/null 2>&1 || status=$?
+  run_codex_worker eval "$runs/report.md" >"$runs/eval.out" 2>&1 || status=$?
+  expect "eval fails a report that hides a changed file" bash -c \
+    '[[ "$0" == 1 ]] && grep -q "fail  claimed changed files match the worktree  \[not in the report: fix.py\]" "$1"' "$status" "$runs/eval.out"
+  git -C "$work" clean -qfd
+
+  echo ok >"$dir/mode"; status=0
+  mkdir -p "$runs/badbrief"
+  printf 'Read /nonexistent/claude-worker-fixture/spec.md first.\n' >"$runs/badbrief/brief.md"
+  run_codex_worker run --model worker/sol-high --dir "$work" --brief "$runs/badbrief/brief.md" --report "$runs/badbrief/report.md" >/dev/null 2>&1 || true
+  run_codex_worker eval "$runs/badbrief/report.md" >"$runs/eval.out" 2>&1 || status=$?
+  expect "eval fails a brief that names a path that does not exist" bash -c \
+    '[[ "$0" == 1 ]] && grep -q "fail  every absolute path in the brief exists  \[/nonexistent/claude-worker-fixture/spec.md\]" "$1"' "$status" "$runs/eval.out"
+  git -C "$work" clean -qfd
+
+  status=0
   run_codex_worker run --model worker/astra-xhigh --dir "$repo" --brief "$runs/brief.md" --report "$runs/judge.md" --readonly >/dev/null 2>&1 || status=$?
   expect "a codex readonly run uses the read-only sandbox and no network setting" bash -c \
     '[[ "$0" == 0 ]] && grep -A1 -x -- --sandbox "$1" | grep -qx read-only && ! grep -q network_access "$1" &&
@@ -603,6 +629,15 @@ assert m["commands"]["total"] == 1 and m["commands"]["failed"] == 0 and m["sessi
   expect "a codex seat without a codex executable exits 3 and names the install command" bash -c \
     '[[ "$0" == 3 ]] && grep -q "npm install -g @openai/codex" "$1"' "$status" "$runs/nobin.out"
 
+  echo e2e >"$dir/mode"; status=0
+  run_codex_worker e2e --model worker/sol-low >"$runs/e2e.out" 2>&1 || status=$?
+  expect "e2e passes when the seat fixes the planted bug, keeps the test, and passes eval" bash -c \
+    '[[ "$0" == 0 ]] && grep -qx "ok    python3 -m unittest passes in the seat worktree" "$1" && grep -qx "ok    eval passes the exchange" "$1"' \
+    "$status" "$runs/e2e.out"
+  echo ok >"$dir/mode"; status=0
+  run_codex_worker e2e --model worker/sol-low >"$runs/e2e.out" 2>&1 || status=$?
+  expect "e2e fails when the seat does not fix the bug" bash -c \
+    '[[ "$0" == 1 ]] && grep -qx "FAIL  python3 -m unittest passes in the seat worktree" "$1"' "$status" "$runs/e2e.out"
   echo ok >"$dir/mode"
 }
 

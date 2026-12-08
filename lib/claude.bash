@@ -73,7 +73,7 @@ configure_claude_main_profile() {
   # you-should-know mod is off by default; it needs a direct claude.ai login,
   # so it is enabled in the main profile only.
   local patch
-  patch="{\"model\": \"$CLAUDE_MAIN_MODEL\", \"permissions\": {\"allow\": [\"Bash(claude-worker run *)\", \"Bash(claude-worker usage)\", \"Bash(claude-worker models)\"]}"
+  patch="{\"model\": \"$CLAUDE_MAIN_MODEL\", \"permissions\": {\"allow\": [\"Bash(claude-worker run *)\", \"Bash(claude-worker usage)\", \"Bash(claude-worker models)\", \"Bash(claude-worker eval *)\"]}"
   if [[ "$CLAUDE_ENABLE_YOU_SHOULD_KNOW" == true ]]; then
     log "Selecting Opus as the main Claude Code model, allowing claude-worker, and enabling you-should-know"
     patch+=", \"enabledPlugins\": {\"$CLAUDE_YOU_SHOULD_KNOW_PLUGIN\": true}"
