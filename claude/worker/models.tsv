@@ -12,7 +12,6 @@
 #   from `codex debug models` (codex-cli 0.174.0, 2026-12-08). The allowance is
 #   "-": the ChatGPT plan limits apply, not a dollar budget.
 kimi-k3.1	claude	kimi-k3.1-pro	-	kimi	15
-kimi-k2.7-code	claude	kimi-k2.7-code	-	kimi	60
 glm-5.3	claude	glm-5.3	-	glm	15
 glm-5.3-flash	claude	glm-5.3-flash	-	glm	60
 deepseek-v4.1-flash	claude	deepseek-v4.1-flash	-	deepseek	100
