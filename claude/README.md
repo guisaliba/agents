@@ -15,9 +15,9 @@
   (installed as `~/.claude-worker/CLAUDE.md`). Its name is not `CLAUDE.md`,
   because Claude Code loads a nested `CLAUDE.md` when it reads files in
   that directory.
-- `worker/provider.env` holds every provider-specific setting.
-- `worker/models.tsv` is the roster: alias, provider model id, model family,
-  and the monthly allowance in USD.
+- `worker/provider.env` holds every setting of the claude-backend provider.
+- `worker/models.tsv` is the roster: alias, backend (`claude` or `codex`),
+  model id, reasoning effort, model family, and the monthly allowance in USD.
 
 Do not run `/pstack:setup-pstack`. It accepts only Claude models that it can
 detect, so it would drop every `worker/` entry. Edit `rules/pstack-models.md` in
@@ -28,7 +28,8 @@ this repository and run `./apply.sh` again.
 | Session | User-level instructions | Rules | Project `CLAUDE.md` |
 | --- | --- | --- | --- |
 | Main (`claude`) | `~/.claude/CLAUDE.md` (the repository `CLAUDE.md`) | `~/.claude/rules/*.md` | Loaded |
-| Worker (`claude-worker`) | `~/.claude-worker/CLAUDE.md` (the worker contract) | none | Loaded from the worker's checkout |
+| Worker, claude backend | `~/.claude-worker/CLAUDE.md` (the worker contract) | none | Loaded from the worker's checkout |
+| Worker, codex backend | The worker contract, put ahead of the brief | none | `AGENTS.md` from the worker's checkout (Codex) |
 
 A worker does not load `~/.claude/CLAUDE.md`, because `CLAUDE_CONFIG_DIR` moves
 its user-level directory to `~/.claude-worker`. The worker contract repeats the
@@ -40,28 +41,33 @@ format.
 | Role | Model | Plan |
 | --- | --- | --- |
 | Main session, judgment, prose, hardest tasks | Opus | Claude Pro |
-| Feature, refactoring, bug fix, perf issue | `worker/kimi-k2.7-code` | worker provider |
-| Hillclimb, `how` explorer, `why` investigators, swarm workers | `worker/deepseek-v4.1-flash` | worker provider |
-| Arena and architect runners | Opus (`inherit-parent`), `worker/kimi-k3.1`, `worker/minimax-m3` | both |
-| Arena cross-judge (one judge, first entry that runs) | `worker/glm-5.3`, then `worker/kimi-k3.1` | worker provider |
-| Reflect tooling reviewer | `worker/glm-5.3` | worker provider |
-| Interrogate reviewers | `worker/kimi-k3.1`, `worker/glm-5.3`, `worker/gpt-6-luna`, `worker/deepseek-v4.1-flash` | worker provider |
+| Feature, refactoring, bug fix | `worker/astra-high` | ChatGPT (Codex) |
+| Perf issue | `worker/astra-xhigh` | ChatGPT (Codex) |
+| Hillclimb, `how` explorer | `worker/sol-medium` | ChatGPT (Codex) |
+| `why` investigators, reflect tooling reviewer | `worker/sol-high` | ChatGPT (Codex) |
+| Swarm workers | `worker/sol-low` | ChatGPT (Codex) |
+| Arena and architect runners | Opus (`inherit-parent`), `worker/astra-xhigh`, `worker/sol-xhigh` | both |
+| Arena cross-judge (one judge, first entry that runs) | `worker/astra-high`, then `worker/sol-high` | ChatGPT (Codex) |
+| Interrogate reviewers | `worker/astra-xhigh`, `worker/sol-xhigh`, `worker/astra-high`, `worker/sol-high` | ChatGPT (Codex) |
 
-GLM-5.3 holds the review and QA seats (judge, adversary, tooling reviewer)
-and no implementation seat. Those seats run once per skill, which fits its
-small Go allowance (about 220 requests per 5 hours on Go).
+`gpt-6.2-astra` is "our most capable model for complex coding and
+professional work", and `gpt-6.2-sol` is the "fast, go-to model for coding
+and everyday work" (`codex debug models`, codex-cli 0.174.0). Astra takes the
+seats that write or judge the main change. Sol takes the fast, many-run, and
+read-only seats.
 
-With OpenCode Go, the bulk work goes to the large allowances (DeepSeek V4.1
-Flash $100, Kimi K2.7 Code and MiniMax M3 $60). The scarce models (Kimi K3.1
-Pro, GLM-5.3, GPT 6 Luna) only take one seat per skill run.
+The OpenCode Go aliases stay in the roster. To move a seat back, put a claude
+alias (for example `worker/glm-5.3`) on its line.
 
 ## claude-worker
 
 ```text
 claude-worker run --model worker/<alias> --dir <path> --brief <file> --report <file> [--readonly]
 claude-worker models          # provider and roster
-claude-worker doctor [--live] # profile, key, live model ids, optional one live run
+claude-worker doctor [--live] # profile, key, live model ids, codex login, optional live runs
 claude-worker usage           # tokens per model from the local ledger
+claude-worker eval <report.md>...         # deterministic score of each exchange
+claude-worker e2e --model worker/<alias>  # one real write seat on a planted bug
 claude-worker-key             # the apiKeyHelper; prints the key, or why it is missing
 ```
 
@@ -82,9 +88,46 @@ claude-worker-key             # the apiKeyHelper; prints the key, or why it is m
   `WebSearch` tools, so a worker cannot fan out further.
 - The worker gets an explicit, small environment. The coordinator's
   `CLAUDECODE` and `ANTHROPIC_*` variables do not reach it.
-- Outputs per seat: `report.md`, `report.md.meta.json`, `report.md.raw.json`,
-  `report.md.stderr.log`. The ledger is
+- Outputs per seat: `report.md`, `report.md.meta.json`,
+  `report.md.stderr.log`, and the raw output: `report.md.raw.json` (claude)
+  or `report.md.events.jsonl` and `report.md.last.md` (codex). The ledger is
   `~/.local/state/claude-worker/runs.tsv`.
+
+### Codex backend
+
+A `codex` row runs:
+
+```text
+codex exec --json --ephemeral --skip-git-repo-check --ignore-user-config --color never
+  --cd <dir> --model <model_id> -c model_reasoning_effort="<effort>"
+  -c approval_policy="never" --output-last-message <report>.last.md
+  --sandbox read-only                                                  (read-only seat)
+  --sandbox workspace-write -c sandbox_workspace_write.network_access=true  (write seat)
+  -    # stdin: the worker contract, then the brief
+```
+
+- Login: the Codex login of the machine (`~/.codex/auth.json`, or
+  `CODEX_HOME`). `--ignore-user-config` skips `config.toml` (MCP servers,
+  profiles) and keeps the login. `codex login status` must pass, or the seat
+  exits 3.
+- The seat gets the same small environment as a claude seat, plus
+  `CODEX_HOME` and `CODEX_API_KEY` when set, and none of the `CLAUDE_*` or
+  provider key variables.
+- The Codex sandbox keeps `.git` read-only, also with an extra writable root
+  (measured with `codex sandbox`, codex-cli 0.174.0). A codex write seat
+  cannot commit. The coordinator commits its diff.
+- `--max-turns` does not apply. `--timeout` bounds the run.
+
+### eval
+
+`claude-worker eval` scores each brief, worker, and report exchange from files
+and Git state. No model judges. Checks: the run succeeded; every absolute path
+in the brief exists; the report has the contract sections; the claimed
+changed files match `git status` of the worktree; and, for codex seats, the
+evidence cites a command that ran and a failed last command is marked
+`not verified`. Claude seats report no commands, so those two checks are
+`n/a`. The changed-files check counts every uncommitted file of the worktree,
+including changes that the coordinator copied in before the seat started.
 
 ## Daily use
 
@@ -110,8 +153,7 @@ this branch to `main`.
    `worker/models.tsv` from that output.
 3. **A non-Claude model inside Claude Code.** Run `claude-worker doctor --live`.
    Expected: the smoke worker replies `READY`. Then give one real write seat:
-   `claude-worker run --model worker/kimi-k2.7-code --dir <scratch-worktree> ...`
-   with a small edit task. Expected: the edit exists and the report lists it.
+   `claude-worker e2e --model worker/kimi-k3.1`. Expected: every line `ok`.
 4. **Routing by instruction.** In a scratch repository, run
    `/pstack:arena add a --json flag to <a small script>. 3 candidates.`
    Expected: Opus starts `claude-worker` background commands for the `worker/`
@@ -132,10 +174,17 @@ this branch to `main`.
 8. **RTK.** In both profiles, a `git status` tool call is rewritten to
    `rtk git status` (see `rtk gain`). Neither `settings.json` has an RTK proxy
    `ANTHROPIC_BASE_URL`.
-9. **Capacity.** After one week of normal use, compare `claude-worker usage`
+9. **Codex seats.** Run `codex login` once (or `codex login --device-auth`
+   on a headless machine), then `claude-worker doctor --live`. Expected: the
+   codex checks are `ok` and the `worker/sol-low` smoke run replies `READY`.
+   Then run `claude-worker e2e --model worker/sol-low` and
+   `claude-worker e2e --model worker/astra-high`. Expected: every line `ok`.
+   Then repeat item 4 and run `claude-worker eval .git/claude-worker/*/report.md`
+   in that repository. Expected: every seat `PASS`.
+10. **Capacity.** After one week of normal use, compare `claude-worker usage`
    with the provider console. For OpenCode Go, decide Go or Go Plus from the
    5-hour and weekly limits of the frontier models.
-10. **Pro quota.** Watch the Claude Pro usage meter on panel-heavy days. If it
+11. **Pro quota.** Watch the Claude Pro usage meter on panel-heavy days. If it
     runs out first, move `judgment and prose` or `hardest tasks` to a
     `worker/` model.
     The built-in you-should-know mod also uses Pro usage: each check is a
