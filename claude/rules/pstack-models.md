@@ -4,6 +4,7 @@
 # budget: large (xhigh)
 # Worker seats run on Codex (ChatGPT plan): astra = gpt-6.2-astra, sol = gpt-6.2-sol, the suffix is the reasoning effort.
 # Astra takes the seats that write or judge the main change; Sol takes the fast, many-run, and read-only seats.
+# glm-5.3 (OpenCode Go) keeps one interrogate seat: a non-GPT model family, and a reviewer that runs without a Codex login.
 feature, refactoring: worker/astra-high
 bug-fix: worker/astra-high
 perf-issue: worker/astra-xhigh
@@ -20,4 +21,4 @@ arena runners: inherit-parent, worker/astra-xhigh, worker/sol-xhigh
 arena cross-judge pool: worker/astra-high, worker/sol-high
 swarm workers: worker/sol-low
 architect runners: inherit-parent, worker/astra-xhigh, worker/sol-xhigh
-interrogate reviewers: worker/astra-xhigh, worker/sol-xhigh, worker/astra-high, worker/sol-high
+interrogate reviewers: worker/astra-xhigh, worker/sol-xhigh, worker/astra-high, worker/glm-5.3

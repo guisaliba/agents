@@ -48,7 +48,7 @@ format.
 | Swarm workers | `worker/sol-low` | ChatGPT (Codex) |
 | Arena and architect runners | Opus (`inherit-parent`), `worker/astra-xhigh`, `worker/sol-xhigh` | both |
 | Arena cross-judge (one judge, first entry that runs) | `worker/astra-high`, then `worker/sol-high` | ChatGPT (Codex) |
-| Interrogate reviewers | `worker/astra-xhigh`, `worker/sol-xhigh`, `worker/astra-high`, `worker/sol-high` | ChatGPT (Codex) |
+| Interrogate reviewers | `worker/astra-xhigh`, `worker/sol-xhigh`, `worker/astra-high`, `worker/glm-5.3` | ChatGPT (Codex), worker provider |
 
 `gpt-6.2-astra` is "our most capable model for complex coding and
 professional work", and `gpt-6.2-sol` is the "fast, go-to model for coding
