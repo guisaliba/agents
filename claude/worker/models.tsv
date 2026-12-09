@@ -1,16 +1,28 @@
 # pstack worker roster for claude-worker and ~/.claude/rules/pstack-workers.md.
-# alias<TAB>model_id<TAB>family<TAB>monthly_allowance_usd
+# alias<TAB>backend<TAB>model_id<TAB>effort<TAB>family<TAB>monthly_allowance_usd
 # A pstack role names a worker as worker/<alias>. claude-worker resolves the alias
-# to the provider model id in provider.env. `claude-worker doctor` checks every id
-# against the provider model list. Current provider: OpenCode Go. Model ids and
-# allowances are the Go plan values documented on 2026-11-02
-# (https://opencode.ai/docs/go/); Go Plus allowances are higher.
-kimi-k3.1	kimi-k3.1-pro	kimi	15
-kimi-k2.7-code	kimi-k2.7-code	kimi	60
-glm-5.3	glm-5.3	glm	15
-glm-5.3-flash	glm-5.3-flash	glm	60
-deepseek-v4.1-flash	deepseek-v4.1-flash	deepseek	100
-gpt-6-luna	gpt-6-luna	gpt	15
-minimax-m3	minimax-m3	minimax	60
-mimo-v2.6-flash	mimo-v2.6-flash	mimo	60
-qwen3.8-max	qwen3.8-max	qwen	15
+# to a backend and a model id:
+# - claude: headless Claude Code on the provider in provider.env (OpenCode Go).
+#   `claude-worker doctor` checks every claude model id against the provider
+#   model list. Model ids and allowances are the Go plan values in the
+#   provider model list (go.monthly_usage) on 2026-12-09; Go Plus allowances
+#   are higher.
+#   effort is "-": the provider default applies.
+# - codex: `codex exec` on the Codex login of this machine (ChatGPT plan).
+#   effort is the Codex model_reasoning_effort. Model ids and effort levels are
+#   from `codex debug models` (codex-cli 0.174.0, 2026-12-08). The allowance is
+#   "-": the ChatGPT plan limits apply, not a dollar budget.
+kimi-k3.1	claude	kimi-k3.1-pro	-	kimi	60
+glm-5.3	claude	glm-5.3	-	glm	200
+glm-5.3-flash	claude	glm-5.3-flash	-	glm	60
+deepseek-v4.1-flash	claude	deepseek-v4.1-flash	-	deepseek	100
+gpt-6-luna	claude	gpt-6-luna	-	gpt	15
+minimax-m3	claude	minimax-m3	-	minimax	60
+mimo-v2.6-flash	claude	mimo-v2.6-flash	-	mimo	60
+qwen3.8-max	claude	qwen3.8-max	-	qwen	15
+sol-low	codex	gpt-6.2-sol	low	gpt	-
+sol-medium	codex	gpt-6.2-sol	medium	gpt	-
+sol-high	codex	gpt-6.2-sol	high	gpt	-
+sol-xhigh	codex	gpt-6.2-sol	xhigh	gpt	-
+astra-high	codex	gpt-6.2-astra	high	gpt	-
+astra-xhigh	codex	gpt-6.2-astra	xhigh	gpt	-

@@ -2,8 +2,10 @@
 
 Claude Code agent stack with the [pstack](https://github.com/cursor/plugins/tree/main/pstack)
 workflow. Opus on the Claude Pro plan is the main session. pstack roles that
-name `worker/<alias>` run on models from a second provider as separate worker
-processes. The current worker provider is OpenCode Go.
+name `worker/<alias>` run as separate worker processes on one of two backends:
+Codex (`codex exec` on the ChatGPT plan, GPT-6.2 Astra and Sol) or headless
+Claude Code on a second model provider (OpenCode Go). The role table puts
+every worker seat on Codex.
 
 The dotfiles installer clones this repository into
 `~/.local/share/dotfiles/agents`. This repository owns the agent setup; it does
@@ -30,21 +32,31 @@ without routing the Pro login through a third-party tool:
            │
            ├── Agent tool ──▶ Claude subagents (opus/sonnet/haiku, Pro plan)
            │
-           └── Bash, in background ──▶ claude-worker run --model worker/kimi-k3.1 ...
-                                         │
-                                         ▼
-                        claude -p   CLAUDE_CONFIG_DIR=~/.claude-worker
-                        ANTHROPIC_BASE_URL = provider (claude/worker/provider.env)
-                        apiKeyHelper = claude-worker-key
-                        --dir: a worktree that Opus creates (write seat)
-                        or the checkout it reads (read-only seat);
-                        report.md back to Opus
+           └── Bash, in background ──▶ claude-worker run --model worker/<alias> ...
+                                         │  claude/worker/models.tsv: alias ──▶ backend
+                         ┌───────────────┴────────────────┐
+                         ▼ codex                          ▼ claude
+          codex exec --json --model gpt-6.2-*    claude -p  CLAUDE_CONFIG_DIR=~/.claude-worker
+          Codex login (~/.codex, ChatGPT)        ANTHROPIC_BASE_URL = provider.env
+          Codex sandbox (read-only or            apiKeyHelper = claude-worker-key
+          workspace-write)
+                         └───────────────┬────────────────┘
+                     --dir: a worktree that Opus creates (write seat)
+                     or the checkout it reads (read-only seat);
+                     report.md back to Opus; claude-worker eval scores it
 ```
 
 A **coordinator** is the main session that runs the pstack playbook. A
-**worker** is one headless `claude -p` process that does one seat of a panel
-and returns a report file. A **worker provider** is the Anthropic-compatible
-model gateway that workers call.
+**worker** is one headless process (`codex exec` or `claude -p`) that does one
+seat of a panel and returns a report file. A **worker backend** is the agent
+harness of a worker. A **worker provider** is the Anthropic-compatible model
+gateway that claude-backend workers call.
+
+Codex workers need no plugin. The pstack seat contract is a file in and a file
+out (`brief.md`, `report.md`), so `claude-worker` drives the Codex CLI the same
+way it drives Claude Code. The official `openai/codex-plugin-cc` plugin wraps
+the Codex app server for human-driven slash commands; it does not fill pstack
+seats.
 
 ## Change the worker provider
 
@@ -68,13 +80,17 @@ worker seats; Arch: `sudo pacman -S bubblewrap socat`; Ubuntu:
 `ai-memory` from the AUR; without it (Ubuntu, WSL2), apply installs the
 pinned upstream release bundle, verified by SHA256, as on macOS. WSL2 needs
 systemd (`[boot] systemd=true` in `/etc/wsl.conf`). macOS needs Homebrew.
+Codex seats need the Codex CLI (`npm install -g @openai/codex`) and one
+`codex login` with the ChatGPT plan.
 
 ```sh
 ./apply.sh
 source ~/.bash_aliases
 claude            # once: log in with the Claude Pro plan, then /exit
 ./test.sh
+codex login        # once, for the codex worker seats
 claude-worker doctor --live
+claude-worker e2e --model worker/sol-low
 ```
 
 For the OpenCode Go provider, put the key in `~/.config/ai-memory/env` as
