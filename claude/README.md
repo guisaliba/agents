@@ -48,7 +48,7 @@ format.
 | Swarm workers | `worker/sol-low` | ChatGPT (Codex) |
 | Arena and architect runners | Opus (`inherit-parent`), `worker/astra-xhigh`, `worker/sol-xhigh` | both |
 | Arena cross-judge (one judge, first entry that runs) | `worker/astra-high`, then `worker/sol-high` | ChatGPT (Codex) |
-| Interrogate reviewers | `worker/astra-xhigh`, `worker/sol-xhigh`, `worker/astra-high`, `worker/glm-5.3` | ChatGPT (Codex), worker provider |
+| Interrogate reviewers | `worker/astra-xhigh`, `worker/sol-xhigh`, `worker/astra-high`, `worker/minimax-m4` | ChatGPT (Codex), worker provider |
 
 `gpt-6.2-astra` is "our most capable model for complex coding and
 professional work", and `gpt-6.2-sol` is the "fast, go-to model for coding
@@ -56,8 +56,8 @@ and everyday work" (`codex debug models`, codex-cli 0.174.0). Astra takes the
 seats that write or judge the main change. Sol takes the fast, many-run, and
 read-only seats.
 
-The OpenCode Go aliases stay in the roster. To move a seat back, put a claude
-alias (for example `worker/glm-5.3`) on its line.
+`worker/minimax-m4` keeps one interrogate seat on OpenCode Go: a model family
+other than GPT, and a reviewer that runs without a Codex login.
 
 ## claude-worker
 
