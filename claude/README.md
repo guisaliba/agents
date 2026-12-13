@@ -42,19 +42,27 @@ format.
 | --- | --- | --- |
 | Main session, judgment, prose, hardest tasks | Opus | Claude Pro |
 | Feature, refactoring, bug fix | `worker/astra-high` | ChatGPT (Codex) |
-| Perf issue | `worker/astra-xhigh` | ChatGPT (Codex) |
+| Perf issue | `worker/astra-6.3-xhigh` | ChatGPT (Codex) |
 | Hillclimb, `how` explorer | `worker/sol-medium` | ChatGPT (Codex) |
 | `why` investigators, reflect tooling reviewer | `worker/sol-high` | ChatGPT (Codex) |
 | Swarm workers | `worker/sol-low` | ChatGPT (Codex) |
-| Arena and architect runners | Opus (`inherit-parent`), `worker/astra-xhigh`, `worker/sol-xhigh` | both |
-| Arena cross-judge (one judge, first entry that runs) | `worker/astra-high`, then `worker/sol-high` | ChatGPT (Codex) |
-| Interrogate reviewers | `worker/astra-xhigh`, `worker/sol-xhigh`, `worker/astra-high`, `worker/minimax-m4` | ChatGPT (Codex), worker provider |
+| Arena and architect runners | Opus (`inherit-parent`), `worker/astra-6.3-xhigh`, `worker/sol-xhigh` | both |
+| Arena cross-judge (one judge, first entry that runs) | `worker/astra-6.3-high`, then `worker/sol-high` | ChatGPT (Codex) |
+| Interrogate reviewers | `worker/astra-6.3-xhigh`, `worker/sol-xhigh`, `worker/astra-high`, `worker/minimax-m4` | ChatGPT (Codex), worker provider |
 
-`gpt-6.2-astra` is "our most capable model for complex coding and
-professional work", and `gpt-6.2-sol` is the "fast, go-to model for coding
-and everyday work" (`codex debug models`, codex-cli 0.174.0). Astra takes the
-seats that write or judge the main change. Sol takes the fast, many-run, and
-read-only seats.
+`codex debug models` (codex-cli 0.177.4) describes `gpt-6.3-astra` as "our
+most capable and intuitive model", `gpt-6.2-astra` as the "previous generation
+model for complex coding and professional work", and `gpt-6.2-sol` as the
+"fast, go-to model for coding and everyday work". Artificial Analysis gives
+GPT-6.3 Astra (max) 64 and GPT-6.2 Sol (max) 57 on its Intelligence Index
+(2026-12-13). Astra 6.3 takes the complex seats, where one strong answer
+counts most: perf work, the arena and architect bakeoffs, the judge, and the
+lead adversary. Astra 6.2 keeps the write seats that run most often, and one
+interrogate seat, so the reviewers span two Astra generations. Sol takes the
+fast, many-run, and read-only seats. The bundled catalog of codex-cli
+0.174.0 has no `gpt-6.3-astra`, so the cloud profile installs 0.177.4.
+`claude-worker doctor` checks every codex roster model id against the list
+that the installed codex uses.
 
 `worker/minimax-m4` keeps one interrogate seat on OpenCode Go: a model family
 other than GPT, and a reviewer that runs without a Codex login.
@@ -132,7 +140,7 @@ codex exec --json --ephemeral --skip-git-repo-check --ignore-user-config --color
   `CODEX_HOME` and `CODEX_API_KEY` when set, and none of the `CLAUDE_*` or
   provider key variables.
 - The Codex sandbox keeps `.git` read-only, also with an extra writable root
-  (measured with `codex sandbox`, codex-cli 0.174.0). A codex write seat
+  (measured with `codex sandbox`, codex-cli 0.174.0 and 0.177.4). A codex write seat
   cannot commit. The coordinator commits its diff.
 - `--max-turns` does not apply. `--timeout` bounds the run.
 
