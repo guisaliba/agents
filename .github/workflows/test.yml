@@ -6,8 +6,16 @@ on:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # macos-latest runs the fixtures under the macOS Bash 3.2 and the BSD
+        # tools. It does not cover a live Codex login, a real Seatbelt seat,
+        # or apply.sh on a real Mac.
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+      - run: bash --version | head -1
       - run: bash -n apply.sh test.sh lib/*.bash bin/claude-worker bin/claude-worker-key shell/claude.bash
       - run: ./test.sh --repo-only
