@@ -494,10 +494,22 @@ make_fake_codex() {
   local path="$1" log_dir="$2" mode_file="$3"
   {
     printf '%s\n' '#!/usr/bin/env bash' \
-      '# Fake codex for claude-worker fixtures. Events follow codex exec --json (codex-cli 0.174.0).' \
+      '# Fake codex for claude-worker fixtures. Events follow codex exec --json (codex-cli 0.174.0 and 0.177.4).' \
       "log_dir='$log_dir'" "mode_file='$mode_file'"
     cat <<'FAKE'
 mode="$(cat "$mode_file" 2>/dev/null || echo ok)"
+if [[ "$1 $2" == "debug models" ]]; then
+  # Over 128 KiB, as the real catalog (about 1 MB): a listing passed as one
+  # argument would fail with "Argument list too long".
+  python3 - "$mode" <<'PY'
+import json, sys
+slugs = ["gpt-6.2-sol", "gpt-6.2-astra"] + ([] if sys.argv[1] == "oldcatalog" else ["gpt-6.3-astra"])
+models = [{"slug": slug, "description": "x" * 200} for slug in slugs]
+models += [{"slug": f"filler-{n}", "description": "x" * 2000} for n in range(100)]
+print(json.dumps({"models": models}))
+PY
+  exit 0
+fi
 if [[ "$1 $2" == "login status" ]]; then
   [[ "$mode" == nologin ]] && { echo "Not logged in"; exit 1; }
   echo "Logged in using ChatGPT"; exit 0
@@ -642,6 +654,16 @@ assert r["passed"] and r["cost"]["commands"] == 1' "$runs/report.md.eval.json"
   run_codex_worker run --model worker/sol-high --dir "$work" --brief "$runs/brief.md" --report "$runs/failed.md" >/dev/null 2>&1 || status=$?
   expect "a failed codex turn exits 1 and writes a placeholder report" bash -c \
     '[[ "$0" == 1 ]] && grep -q "worker produced no report" "$1"' "$status" "$runs/failed.md"
+
+  echo ok >"$dir/mode"
+  run_codex_worker doctor >"$runs/doctor.out" 2>&1 || true
+  expect "doctor finds every codex roster model id in a codex catalog over 128 KiB" \
+    grep -qx "ok    every codex roster model id is in the codex model list (codex debug models)" "$runs/doctor.out"
+  echo oldcatalog >"$dir/mode"
+  run_codex_worker doctor >"$runs/doctor.out" 2>&1 || true
+  expect "doctor names a codex roster model id that the codex catalog lacks" bash -c \
+    'grep -qx "FAIL  every codex roster model id is in the codex model list (codex debug models)" "$0" &&
+      grep -qx "  missing codex model ids: gpt-6.3-astra" "$0"' "$runs/doctor.out"
 
   echo nologin >"$dir/mode"; status=0
   run_codex_worker run --model worker/sol-high --dir "$work" --brief "$runs/brief.md" --report "$runs/nologin.md" >"$runs/nologin.out" 2>&1 || status=$?

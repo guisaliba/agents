@@ -22,8 +22,8 @@ if ! command -v bwrap >/dev/null 2>&1 || ! command -v socat >/dev/null 2>&1; the
 fi
 
 # The Codex CLI runs the codex-backend worker seats. The cloud image ships
-# Node.js; 0.174.0 is the release that claude-worker was tested with.
-CODEX_CLI_VERSION="${CODEX_CLI_VERSION:-0.174.0}"
+# Node.js. 0.177.4 is the first tested release that lists gpt-6.3-astra.
+CODEX_CLI_VERSION="${CODEX_CLI_VERSION:-0.177.4}"
 if command -v npm >/dev/null 2>&1 && ! codex --version 2>/dev/null | grep -qF "$CODEX_CLI_VERSION"; then
   npm install -g --silent "@openai/codex@$CODEX_CLI_VERSION"
 fi
