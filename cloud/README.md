@@ -28,7 +28,7 @@ table, and the OpenCode Go workers.
 - RTK, wired to both profiles;
 - `bubblewrap` and `socat`, for the read-only worker sandbox and the Codex
   sandbox;
-- the Codex CLI (`npm install -g @openai/codex@0.174.0`), for codex-backend
+- the Codex CLI (`npm install -g @openai/codex@0.177.4`), for codex-backend
   worker seats.
 
 Not in the cloud profile: ai-memory (a cloud VM has no systemd, and nothing in
