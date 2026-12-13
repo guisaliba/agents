@@ -26,7 +26,10 @@ table, and the OpenCode Go workers.
 - the worker profile (`~/.claude-worker`) and `claude-worker`, linked into
   `/usr/local/bin`;
 - RTK, wired to both profiles;
-- `bubblewrap` and `socat`, for the read-only worker sandbox.
+- `bubblewrap` and `socat`, for the read-only worker sandbox and the Codex
+  sandbox;
+- the Codex CLI (`npm install -g @openai/codex@0.174.0`), for codex-backend
+  worker seats.
 
 Not in the cloud profile: ai-memory (a cloud VM has no systemd, and nothing in
 it stays after the session) and the Bash `claude` wrapper.
@@ -72,6 +75,28 @@ OPENCODE_API_KEY=<your OpenCode Go key>
 can use the environment can read its variables, and every command in the
 session can read the key.
 
+## Codex worker seats in a cloud session
+
+A codex seat uses the Codex login of the VM, and a VM starts with none. The
+login is per session: the VM and its `~/.codex/auth.json` go away with the
+session. Workers keep running without it: a codex seat exits 3, and pstack
+runs that seat on the parent model and says so.
+
+To log in, ask Claude in the session to run `codex login --device-auth` in
+the background and show you its link and one-time code. Open the link on any
+device, sign in to ChatGPT, and enter the code. Device code login must be on
+in the ChatGPT security settings of your account. Then `claude-worker doctor`
+shows `ok    codex is logged in`.
+
+Network: the login and the model calls use `auth.openai.com`, `chatgpt.com`,
+and `api.openai.com`. All three answer from a session with **Full** network
+access (measured on 2026-12-08). With **Trusted** or **Custom**, add the three
+hosts. Whether **Trusted** already allows them is not verified.
+
+Do not store `auth.json` as an environment variable or a network secret.
+Codex refreshes its tokens during use and rewrites the file, so a stored
+copy goes stale, and every command in the session could read it.
+
 ## Check a session
 
 Start a session with the environment and any repository, then ask Claude to
@@ -81,7 +106,9 @@ run:
 claude-worker doctor --live
 ```
 
-Expected: every check is `ok`, and the live run replies `READY`. Then try
+Expected: every check is `ok`, and both live runs reply `READY` (the codex
+checks need the login above). For a controlled run of one seat, run
+`claude-worker e2e --model worker/sol-low`. Then try
 `/pstack:poteto-mode` or `/pstack:arena` on a small task.
 
 ## Update to a newer `main`

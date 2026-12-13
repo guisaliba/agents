@@ -9,15 +9,21 @@ other adapter rows stay in force.
 
 The main session runs Opus on the Claude Pro plan. Claude Code subagents can
 only run Claude models on that same plan. A `worker/<alias>` role value
-therefore runs as a separate headless Claude Code process, `claude-worker`. It
-uses the worker model provider and its API key, and a separate configuration
-directory (`~/.claude-worker`). The worker never touches the Pro login.
+therefore runs as a separate headless process through `claude-worker`. The
+roster gives each alias one backend:
+
+- `claude`: headless Claude Code on the worker model provider and its API key,
+  with a separate configuration directory (`~/.claude-worker`).
+- `codex`: `codex exec` on the Codex login of this machine (ChatGPT plan), with
+  the model and reasoning effort that the roster names.
+
+A worker never touches the Pro login.
 
 ## Which values route to a worker
 
 - A role value `worker/<alias>` routes to `claude-worker`. `claude-worker models`
-  prints the provider, the aliases, the provider model ids, and the model family
-  of each.
+  prints the provider, and for each alias the backend, the model id, the
+  reasoning effort, and the model family.
 - A Claude value (`opus xhigh`, `sonnet high`, `inherit-parent`, `auto`) uses
   the Agent tool as the adapter says. Nothing changes for those.
 - Model family for pstack family rules (the arena cross-judge must come from a
@@ -63,13 +69,23 @@ Do this in place of one Agent tool call.
    and its Git directory write-denied. Bash can write scratch files only to
    `$TMPDIR` and has no network, so a command that writes into the tree (a
    build, a test run with in-tree output) fails there. Give such a command to
-   a write seat instead.
+   a write seat instead. A codex seat runs in the Codex sandbox: `read-only`,
+   or `workspace-write` with network for a write seat. The Codex sandbox keeps
+   `.git` read-only, so a codex write seat leaves its changes uncommitted. Do
+   not ask it to commit. Commit its diff yourself.
 4. **Collect.** Wait for every background command to finish. `claude-worker`
    exits 0 on success, 1 when the worker run failed, 2 on a usage error, and 3
-   when the worker profile, the provider API key, or the sandbox commands
-   (`bwrap` and `socat` on Linux) are missing. Read `report.md` and
-   `report.md.meta.json` for each seat.
-5. **Own the result.** Treat each report like a subagent result. Review the
+   when the backend is not configured: the worker profile, the provider API
+   key, the `codex` executable or its login, or the sandbox commands (`bwrap`
+   and `socat` on Linux). Read `report.md` and `report.md.meta.json` for each
+   seat.
+5. **Score.** Run `claude-worker eval <report.md>...` on the panel's reports.
+   It scores each exchange from files and Git state only: the run result,
+   the brief paths, the report sections, the claimed changed files against
+   the worktree, and (codex) the commands that the report cites against the
+   commands that ran. A `fail` line is a fact about that seat. Name it in your
+   summary and weigh the seat's report with it.
+6. **Own the result.** Treat each report like a subagent result. Review the
    worktree diff yourself and write your own summary. Do not pass a report
    through.
 
