@@ -141,6 +141,34 @@ codex_logged_in() {
     ${CODEX_API_KEY:+CODEX_API_KEY="$CODEX_API_KEY"} "$codex" login status >/dev/null 2>&1
 }
 
+# Every codex roster model id must be in the catalog that this codex uses
+# (refreshed from the server when it can be, else the bundled one), so an
+# old CLI fails here and not in a seat.
+codex_models_in_catalog() {
+  local codex listing
+  codex="$(codex_binary)" || return 1
+  listing="$(env -i HOME="$HOME" PATH="$PATH" ${CODEX_HOME:+CODEX_HOME="$CODEX_HOME"} \
+    ${CODEX_API_KEY:+CODEX_API_KEY="$CODEX_API_KEY"} "$codex" debug models 2>/dev/null)" || return 1
+  # The listing goes on fd 3: it can pass the per-argument limit (128 KiB).
+  python3 - "$ROSTER" 3<<<"$listing" <<'PY'
+import json
+import os
+import sys
+from pathlib import Path
+
+with os.fdopen(3, encoding="utf-8") as handle:
+    catalog = json.load(handle)
+items = catalog.get("models", []) if isinstance(catalog, dict) else catalog
+known = {item.get("slug") for item in items if isinstance(item, dict)}
+missing = sorted({line.split("\t")[2] for line in Path(sys.argv[1]).read_text(encoding="utf-8").splitlines()
+                  if line.strip() and not line.startswith("#") and line.split("\t")[1] == "codex"} - known)
+if missing:
+    print("  missing codex model ids: " + ", ".join(missing), file=sys.stderr)
+    print("  codex model ids: " + ", ".join(sorted(k for k in known if k)), file=sys.stderr)
+    raise SystemExit(1)
+PY
+}
+
 require_codex() {
   codex_binary >/dev/null || \
     fail_config "the codex executable is not on PATH. Install the Codex CLI (npm install -g @openai/codex)."
@@ -454,6 +482,8 @@ PY
     check codex_binary
     DOCTOR_LABEL="codex is logged in (codex login status)"
     check codex_logged_in
+    DOCTOR_LABEL="every codex roster model id is in the codex model list (codex debug models)"
+    check codex_models_in_catalog
   fi
 
   if [[ "$live" == true ]]; then
