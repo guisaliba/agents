@@ -518,6 +518,15 @@ case "$mode" in
     printf '**Result**: done.\n\n**Evidence**: `python3 -m pytest -q` printed 1 passed.\n\n**Changed files**: %s\n\n**Open points**: none.\n' "$changed" >"$last"
     printf '%s\n' '{"type":"item.completed","item":{"id":"item_2","type":"agent_message","text":"see last message"}}' \
       '{"type":"turn.completed","usage":{"input_tokens":900,"cached_input_tokens":600,"output_tokens":70,"reasoning_output_tokens":30}}' ;;
+  numbered|numbered-hidden)
+    printf 'fixed\n' >fix.py
+    printf '%s\n' '{"type":"item.completed","item":{"id":"item_1","type":"command_execution","command":"bash -lc '"'"'python3 -m pytest -q'"'"'","aggregated_output":"1 passed","exit_code":0,"status":"completed"}}'
+    # numbered-hidden mixes a plain label with numbered ones, so only a correct
+    # section end keeps the later "fix.py" out of the Changed files claim.
+    heading="3. Changed files"; changed="fix.py"
+    [[ "$mode" == numbered-hidden ]] && { heading="Changed files"; changed="none"; }
+    printf '**1. Result**\ndone.\n\n**2. Evidence**\n`python3 -m pytest -q` printed 1 passed.\n\n**%s**\n%s\n\n**4. Open points**\nfix.py may need a second look.\n' "$heading" "$changed" >"$last"
+    printf '%s\n' '{"type":"turn.completed","usage":{"input_tokens":10,"cached_input_tokens":0,"output_tokens":5}}' ;;
   e2e)
     sed -i.orig 's/a - b/a + b/' calc.py && rm -f calc.py.orig
     printf '%s\n' '{"type":"item.completed","item":{"id":"item_1","type":"command_execution","command":"bash -lc '"'"'python3 -m unittest -q'"'"'","aggregated_output":"OK","exit_code":0,"status":"completed"}}'
@@ -591,6 +600,19 @@ assert r["passed"] and r["cost"]["commands"] == 1' "$runs/report.md.eval.json"
   run_codex_worker run --model worker/sol-high --dir "$work" --brief "$runs/brief.md" --report "$runs/report.md" >/dev/null 2>&1 || status=$?
   run_codex_worker eval "$runs/report.md" >"$runs/eval.out" 2>&1 || status=$?
   expect "eval fails a report that hides a changed file" bash -c \
+    '[[ "$0" == 1 ]] && grep -q "fail  claimed changed files match the worktree  \[not in the report: fix.py\]" "$1"' "$status" "$runs/eval.out"
+  git -C "$work" clean -qfd
+
+  echo numbered >"$dir/mode"; status=0
+  run_codex_worker run --model worker/sol-high --dir "$work" --brief "$runs/brief.md" --report "$runs/report.md" >/dev/null 2>&1 || true
+  run_codex_worker eval "$runs/report.md" >"$runs/eval.out" 2>&1 || status=$?
+  expect "eval reads contract sections numbered inside the bold label (**1. Result**)" bash -c \
+    '[[ "$0" == 0 ]] && grep -q "^PASS  6/6" "$1"' "$status" "$runs/eval.out"
+  git -C "$work" clean -qfd
+  echo numbered-hidden >"$dir/mode"; status=0
+  run_codex_worker run --model worker/sol-high --dir "$work" --brief "$runs/brief.md" --report "$runs/report.md" >/dev/null 2>&1 || true
+  run_codex_worker eval "$runs/report.md" >"$runs/eval.out" 2>&1 || status=$?
+  expect "eval ends a numbered section at the next one, so a later mention does not count as a claim" bash -c \
     '[[ "$0" == 1 ]] && grep -q "fail  claimed changed files match the worktree  \[not in the report: fix.py\]" "$1"' "$status" "$runs/eval.out"
   git -C "$work" clean -qfd
 
