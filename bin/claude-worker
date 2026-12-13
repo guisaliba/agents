@@ -484,12 +484,15 @@ models_in_live_list() {
   listing="$(printf 'header = "Authorization: Bearer %s"\n' "$key" | \
     curl --fail --silent --show-error --max-time 30 --config - "$models_url")" || return 1
   unset key
-  python3 - "$ROSTER" "$listing" <<'PY'
+  # The listing goes on fd 3: it can pass the per-argument limit (128 KiB).
+  python3 - "$ROSTER" 3<<<"$listing" <<'PY'
 import json
+import os
 import sys
 from pathlib import Path
 
-listing = json.loads(sys.argv[2])
+with os.fdopen(3, encoding="utf-8") as handle:
+    listing = json.load(handle)
 items = listing.get("data", listing) if isinstance(listing, dict) else listing
 live = {item.get("id") for item in items if isinstance(item, dict)}
 missing = []
