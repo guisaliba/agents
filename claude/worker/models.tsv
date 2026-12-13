@@ -21,6 +21,8 @@ minimax-m3	claude	minimax-m3	-	minimax	60
 mimo-v2.6-flash	claude	mimo-v2.6-flash	-	mimo	60
 qwen3.8-max	claude	qwen3.8-max	-	qwen	15
 minimax-m4	claude	minimax-m4	-	minimax	15
+qwen4-max	claude	qwen4-max	-	qwen	15
+step-5	claude	step-5	-	step	60
 sol-low	codex	gpt-6.2-sol	low	gpt	-
 sol-medium	codex	gpt-6.2-sol	medium	gpt	-
 sol-high	codex	gpt-6.2-sol	high	gpt	-

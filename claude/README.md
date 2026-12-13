@@ -59,6 +59,24 @@ read-only seats.
 `worker/minimax-m4` keeps one interrogate seat on OpenCode Go: a model family
 other than GPT, and a reviewer that runs without a Codex login.
 
+### OpenCode Go fallback
+
+Use this table when Codex is not available (no login, or the ChatGPT plan
+limit is reached): put the alias on the role line in `rules/pstack-models.md`.
+
+| Seats | Alias | Why |
+| --- | --- | --- |
+| Hillclimb, swarm workers, `how` explorer, `why` investigators | `worker/deepseek-v4.1-flash` | Many runs per task: AA 32 at about 43,300 requests per 5 hours |
+| Feature, refactoring, bug fix, reflect tooling | `worker/step-5` | AA 40 at about 1,700 requests per 5 hours. OpenCode labels Step 5 "Limited time" |
+| Perf issue, arena and architect runners, cross-judge, interrogate | `worker/minimax-m4`, then `worker/qwen4-max` for a second family | Few runs per task: AA 47 and 43 at about 790 and 463 requests per 5 hours |
+
+AA is the Artificial Analysis Intelligence Index v5.0.2. The request figures
+are the OpenCode estimates for Go on https://opencode.ai/go. Both are from
+2026-12-13. Every Go plan model draws from one allowance, and the 5-hour
+limit is 20% of the monthly allowance, so one slow model can stop all the
+others: Kimi K3.1 Pro allows only about 588 requests per 5 hours. A
+`claude-worker e2e` run on each of these models passed on 2026-12-13.
+
 ## claude-worker
 
 ```text
