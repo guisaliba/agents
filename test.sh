@@ -323,7 +323,9 @@ EOF
   expect "write run disables prompts and the Agent tool" bash -c \
     'grep -qx none "$0" && grep -qx "Agent,WebSearch" "$0"' "$logs/argv"
   expect "worker receives the brief on stdin" file_contains "$logs/stdin" 'Do the fixture task.'
-  expect "worker runs in --dir" bash -c '[[ "$(cat "$0")" == "$1" ]]' "$logs/cwd" "$work"
+  # The worker starts with env -i, so its PWD is the physical path. On macOS
+  # the temporary directory is a symlink (/var -> /private/var).
+  expect "worker runs in --dir" bash -c '[[ "$(cat "$0")" == "$(cd "$1" && pwd -P)" ]]' "$logs/cwd" "$work"
   expect "worker gets CLAUDE_CONFIG_DIR of the worker profile" file_contains "$logs/env" "CLAUDE_CONFIG_DIR=$profile"
   expect "worker environment drops coordinator variables" bash -c \
     '! grep -qE "^(CLAUDECODE|ANTHROPIC_API_KEY|ANTHROPIC_MODEL)=" "$0"' "$logs/env"
@@ -883,7 +885,7 @@ wrapper_fixtures() {
   }
   expect "the bypass comment and the case pattern name the same subcommands" bash -c '
     comment="$(sed -n "s/^ *# native subcommands: //p" "$0" | tr " " "\n" | sort)"
-    pattern="$(sed -n "/# native subcommands:/{n;p}" "$0" | sed "s/).*//; s/^ *//" | tr "|" "\n" | grep -v "^-" | sort)"
+    pattern="$(sed -n "/# native subcommands:/{n;p;}" "$0" | sed "s/).*//; s/^ *//" | tr "|" "\n" | grep -v "^-" | sort)"
     [[ -n "$comment" && "$comment" == "$pattern" ]]' "$REPO_DIR/shell/claude.bash"
   native_case plugin list
   expect "a CLI subcommand runs native claude, not a managed session" bash -c \
