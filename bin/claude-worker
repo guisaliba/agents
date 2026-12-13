@@ -203,7 +203,8 @@ missing_sandbox_commands() {
   for command_name in $(sandbox_commands); do
     type -P "$command_name" >/dev/null 2>&1 || missing+=("$command_name")
   done
-  printf '%s' "${missing[*]}"
+  # :- because Bash 3.2 (macOS /bin/bash) calls an empty array unbound under set -u.
+  printf '%s' "${missing[*]:-}"
 }
 
 require_sandbox() {
