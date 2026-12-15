@@ -207,25 +207,26 @@ FAKE
   chmod +x "$path"
 }
 
-# Print the current PATH with timeout removed. A directory that holds a
-# timeout executable is replaced by a copy of its links without it, in a
-# new directory under $1; every other directory stays as it is, so a long
-# PATH (WSL2 adds the Windows directories) is not copied.
-timeout_free_path() {
-  local target="$1" entry command_path copy n=0 result=""
+# Print the search path $2 without the commands named in $3 and later. A
+# directory that holds one of them is replaced by a directory of links without
+# it, in a new directory under $1; every other directory stays as it is, so a
+# long PATH (WSL2 adds the Windows directories) is not copied.
+path_without() {
+  local target="$1" search_path="$2" entry name copy n=0 result=""
+  shift 2
   local IFS=:
-  for entry in $PATH; do
+  for entry in $search_path; do
     [[ -n "$entry" ]] || continue
-    if [[ -x "$entry/timeout" && ! -d "$entry/timeout" ]]; then
+    for name in "$@"; do
+      [[ -x "$entry/$name" && ! -d "$entry/$name" ]] || continue
       n=$((n + 1))
       copy="$target/$n"
       mkdir -p "$copy"
-      for command_path in "$entry"/*; do
-        [[ "${command_path##*/}" == timeout ]] && continue
-        ln -s "$command_path" "$copy/${command_path##*/}"
-      done
+      ln -s "$entry"/* "$copy/"
+      for name in "$@"; do rm -f -- "$copy/$name"; done
       entry="$copy"
-    fi
+      break
+    done
     result="${result:+$result:}$entry"
   done
   printf '%s\n' "$result"
@@ -459,7 +460,7 @@ assert os.path.realpath(sys.argv[2]) in deny and os.path.realpath(sys.argv[3] + 
   local started elapsed no_timeout_path
   status=0
   echo sleep >"$dir/mode"
-  no_timeout_path="$(timeout_free_path "$dir/notimeout")"
+  no_timeout_path="$(path_without "$dir/notimeout" "$PATH" timeout)"
   started="$(date +%s)"
   PATH="$no_timeout_path" run_worker run --model worker/glm-5.3 --dir "$work" --brief "$work/brief.md" --report "$work/slow.md" --timeout 1 >/dev/null 2>&1 || status=$?
   elapsed=$(( $(date +%s) - started ))
@@ -925,7 +926,7 @@ wrapper_fixtures() {
 # A fake rtk that passes the rewrite compatibility check and reports a version.
 ai_memory_release_fixtures() {
   printf '\n== ai-memory release bundle fixtures\n'
-  local dir="$FIXTURE_ROOT/ai-memory-release" bundle archive sha output
+  local dir="$FIXTURE_ROOT/ai-memory-release" bundle archive sha output system_path
   bundle="$dir/bundle"
   mkdir -p "$bundle/hooks/claude-code" "$dir/bin" "$dir/home"
   printf '%s\n' '#!/usr/bin/env bash' 'printf "ai-memory 3.3.1\n"' >"$bundle/ai-memory"
@@ -945,8 +946,11 @@ exit 1
 FAKE
   chmod +x "$dir/bin/curl"
 
+  # An ai-memory or yay of this host must not reach the fixtures.
+  system_path="$(path_without "$dir/system" /usr/bin:/bin ai-memory yay)"
+
   run_release() {
-    env -i HOME="$dir/home" PATH="$dir/home/.local/bin:$dir/bin:/usr/bin:/bin" bash -c '
+    env -i HOME="$dir/home" PATH="$dir/home/.local/bin:$dir/bin:$system_path" bash -c '
       set -Eeuo pipefail
       source "$0/apply.sh"
       ai_memory_platform() { printf "Linux\tx86_64\n"; }
@@ -967,7 +971,7 @@ FAKE
 
   # Source selection on Linux: the AUR with yay, the release bundle without.
   select_source() {
-    env -i HOME="$dir/home" PATH="$1:/usr/bin:/bin" bash -c '
+    env -i HOME="$dir/home" PATH="$1:$system_path" bash -c '
       set -Eeuo pipefail
       source "$0/apply.sh"
       agent_stack_platform() { printf "Linux\n"; }
