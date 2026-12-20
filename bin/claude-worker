@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # claude-worker
 #
-# Run one pstack worker seat as a headless Claude Code process on the worker
-# model provider (claude/worker/provider.env).
+# Run one pstack worker seat as a headless agent process. The roster
+# (claude/worker/models.tsv) gives each alias a backend:
+#   claude  headless Claude Code on the worker model provider (provider.env)
+#   codex   `codex exec` on the Codex (ChatGPT plan) login of this machine
 #
 # The coordinator session runs Opus on the Claude Pro plan. Claude Code
 # subagents can only use that plan, so a pstack role whose value is
@@ -10,6 +12,8 @@
 # the separate worker profile (~/.claude-worker). That profile reaches the
 # provider through its settings.json (ANTHROPIC_BASE_URL plus the
 # claude-worker-key apiKeyHelper), so the worker never reads or uses the Pro login.
+# A codex seat runs with an explicit environment too, so it uses only the Codex
+# login (CODEX_HOME) and never the Claude login.
 #
 # Usage:
 #   claude-worker run --model worker/<alias> --dir <path> --brief <file> --report <file>
@@ -17,19 +21,27 @@
 #   claude-worker models
 #   claude-worker doctor [--live]
 #   claude-worker usage
+#   claude-worker eval <report.md>...
+#   claude-worker e2e --model worker/<alias>
 #
-# Exit status: 0 success, 1 worker run failed, 2 usage error,
-#              3 worker profile, provider API key, or required isolation not configured.
+# Exit status: 0 success, 1 worker run failed (eval: a check failed),
+#              2 usage error, 3 backend not configured (worker profile,
+#              provider API key, codex executable or login, sandbox commands,
+#              or required write-seat isolation).
 #
-# Write-seat isolation (CLAUDE_WORKER_ISOLATION): auto (default) runs each
-# write seat in its own Docker Sandboxes microVM (sbx, clone mode) when sbx
-# works on this host, else on the host with a warning; sbx requires the
-# microVM (exit 3 without it); none always runs on the host.
+# Write-seat isolation of the claude backend (CLAUDE_WORKER_ISOLATION): auto
+# (default) runs each claude write seat in its own Docker Sandboxes microVM
+# (sbx, clone mode) when sbx works on this host, else on the host with a
+# warning; sbx requires the microVM (exit 3 without it); none always runs on
+# the host. A codex seat always runs in the Codex sandbox, and a read-only
+# claude seat in the Claude Code sandbox.
 set -Eeuo pipefail
 
 script_path="$(readlink -f -- "${BASH_SOURCE[0]}" 2>/dev/null || python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "${BASH_SOURCE[0]}")"
 REPO_DIR="$(cd -- "$(dirname -- "$script_path")/.." && pwd)"
 HELPER="$REPO_DIR/lib/agent_stack.py"
+RUN_HELPER="$REPO_DIR/lib/worker_run.py"
+CONTRACT="$REPO_DIR/claude/worker/contract.md"
 ROSTER="${CLAUDE_WORKER_ROSTER:-$REPO_DIR/claude/worker/models.tsv}"
 PROVIDER_FILE="${CLAUDE_WORKER_PROVIDER_FILE:-$REPO_DIR/claude/worker/provider.env}"
 WORKER_CONFIG_DIR="${CLAUDE_WORKER_CONFIG_DIR:-$HOME/.claude-worker}"
@@ -45,7 +57,9 @@ DEFAULT_TIMEOUT=3600
 READONLY_TOOLS="Read,Glob,Grep,Bash"
 WRITE_TOOLS="Read,Edit,Write,Glob,Grep,Bash"
 DISALLOWED_TOOLS="Agent,WebSearch"
-# Docker Sandboxes (https://docs.docker.com/ai/sandboxes/) for write seats.
+# Roster alias that `claude-worker doctor --live` runs once on the codex backend.
+CODEX_SMOKE_ALIAS="sol-low"
+# Docker Sandboxes (https://docs.docker.com/ai/sandboxes/) for claude write seats.
 ISOLATION_SETTING="${CLAUDE_WORKER_ISOLATION:-auto}"
 SBX_BIN="${CLAUDE_WORKER_SBX_BIN:-sbx}"
 SBX_CPUS="${CLAUDE_WORKER_SBX_CPUS:-2}"
@@ -56,7 +70,7 @@ SBX_RESULT_BRANCH="claude-worker-result"
 SBX_AUTOCOMMIT_MARKER="[claude-worker-autocommit]"
 
 usage() {
-  sed -n '14,28p' "$script_path" | sed 's/^# \{0,1\}//' >&2
+  sed -n '/^# Usage:/,/^# Exit status/p' "$script_path" | sed '$d; s/^# \{0,1\}//' >&2
 }
 
 fail_usage() {
@@ -84,7 +98,17 @@ claude_binary() {
   type -P claude || return 1
 }
 
-# Print "<model_id>\t<family>" for an alias, with or without the worker/ prefix.
+codex_binary() {
+  if [[ -n "${CLAUDE_WORKER_CODEX_BIN:-}" ]]; then
+    [[ -x "$CLAUDE_WORKER_CODEX_BIN" ]] || return 1
+    printf '%s\n' "$CLAUDE_WORKER_CODEX_BIN"
+    return 0
+  fi
+  type -P codex || return 1
+}
+
+# Print "<backend>\t<model_id>\t<effort>\t<family>" for an alias, with or
+# without the worker/ prefix.
 resolve_alias() {
   local requested="${1#worker/}"
   python3 - "$ROSTER" "$requested" <<'PY'
@@ -96,11 +120,11 @@ for line in roster.read_text(encoding="utf-8").splitlines():
     if not line.strip() or line.startswith("#"):
         continue
     fields = line.split("\t")
-    if len(fields) != 4:
+    if len(fields) != 6:
         raise SystemExit(f"Invalid roster row in {roster}: {line!r}")
-    alias, model_id, family, _allowance = fields
+    alias, backend, model_id, effort, family, _allowance = fields
     if alias == requested:
-        print(f"{model_id}\t{family}")
+        print(f"{backend}\t{model_id}\t{effort}\t{family}")
         raise SystemExit(0)
 raise SystemExit(1)
 PY
@@ -124,6 +148,49 @@ PY
 require_key() {
   "$KEY_HELPER" >/dev/null 2>&1 || \
     fail_config "the worker provider API key is not available. Run claude-worker-key to see why."
+}
+
+# Pass with HOME and CODEX_HOME only, as the codex seat gets them.
+codex_logged_in() {
+  local codex
+  codex="$(codex_binary)" || return 1
+  env -i HOME="$HOME" PATH="$PATH" ${CODEX_HOME:+CODEX_HOME="$CODEX_HOME"} \
+    ${CODEX_API_KEY:+CODEX_API_KEY="$CODEX_API_KEY"} "$codex" login status >/dev/null 2>&1
+}
+
+# Every codex roster model id must be in the catalog that this codex uses
+# (refreshed from the server when it can be, else the bundled one), so an
+# old CLI fails here and not in a seat.
+codex_models_in_catalog() {
+  local codex listing
+  codex="$(codex_binary)" || return 1
+  listing="$(env -i HOME="$HOME" PATH="$PATH" ${CODEX_HOME:+CODEX_HOME="$CODEX_HOME"} \
+    ${CODEX_API_KEY:+CODEX_API_KEY="$CODEX_API_KEY"} "$codex" debug models 2>/dev/null)" || return 1
+  # The listing goes on fd 3: it can pass the per-argument limit (128 KiB).
+  python3 - "$ROSTER" 3<<<"$listing" <<'PY'
+import json
+import os
+import sys
+from pathlib import Path
+
+with os.fdopen(3, encoding="utf-8") as handle:
+    catalog = json.load(handle)
+items = catalog.get("models", []) if isinstance(catalog, dict) else catalog
+known = {item.get("slug") for item in items if isinstance(item, dict)}
+missing = sorted({line.split("\t")[2] for line in Path(sys.argv[1]).read_text(encoding="utf-8").splitlines()
+                  if line.strip() and not line.startswith("#") and line.split("\t")[1] == "codex"} - known)
+if missing:
+    print("  missing codex model ids: " + ", ".join(missing), file=sys.stderr)
+    print("  codex model ids: " + ", ".join(sorted(k for k in known if k)), file=sys.stderr)
+    raise SystemExit(1)
+PY
+}
+
+require_codex() {
+  codex_binary >/dev/null || \
+    fail_config "the codex executable is not on PATH. Install the Codex CLI (npm install -g @openai/codex)."
+  codex_logged_in || \
+    fail_config "codex is not logged in. Run: codex login (on a headless machine: codex login --device-auth)."
 }
 
 # A writing seat owns one linked Git worktree (the pstack
@@ -187,7 +254,8 @@ missing_sandbox_commands() {
   for command_name in $(sandbox_commands); do
     type -P "$command_name" >/dev/null 2>&1 || missing+=("$command_name")
   done
-  printf '%s' "${missing[*]}"
+  # :- because Bash 3.2 (macOS /bin/bash) calls an empty array unbound under set -u.
+  printf '%s' "${missing[*]:-}"
 }
 
 require_sandbox() {
@@ -227,9 +295,9 @@ print(json.dumps({"disableAllHooks": True, "sandbox": {
 PY
 }
 
-# --- Write-seat isolation in Docker Sandboxes --------------------------------
+# --- Claude write-seat isolation in Docker Sandboxes --------------------------
 #
-# A write seat in a microVM (https://docs.docker.com/ai/sandboxes/workflows/git/):
+# A claude write seat in a microVM (https://docs.docker.com/ai/sandboxes/workflows/git/):
 #   1. sbx create --clone from the main checkout (clone mode refuses a linked
 #      worktree). The host repository is read-only at $SBX_SOURCE inside.
 #   2. The clone checks out the HEAD commit of the seat's linked worktree,
@@ -254,7 +322,8 @@ sbx_unavailable_reason() {
   fi
 }
 
-# Set ISOLATION to sbx or none for a write seat, from CLAUDE_WORKER_ISOLATION.
+# Set ISOLATION to sbx or none for a claude write seat, from
+# CLAUDE_WORKER_ISOLATION.
 select_write_isolation() {
   local reason
   case "$ISOLATION_SETTING" in
@@ -276,7 +345,7 @@ select_write_isolation() {
 
 # Clone mode copies only commits, so a write seat in a sandbox needs a clean
 # worktree: the coordinator commits the changes it copies into the worktree.
-require_clean_worktree() {
+require_sandbox_inputs() {
   local dir="$1"
   [[ -z "$(git -C "$dir" status --porcelain --untracked-files=normal)" ]] || \
     fail_usage "a write seat in a sandbox needs a clean worktree, because clone mode copies only commits. Commit the changes in $dir first, or set CLAUDE_WORKER_ISOLATION=none."
@@ -374,8 +443,8 @@ sbx_collect() {
   fi
 }
 
-# Run one write seat in a new sandbox. Arguments: worktree, brief text,
-# timeout, raw output file, stderr file, report path, then the claude
+# Run one claude write seat in a new sandbox. Arguments: worktree, brief
+# text, timeout, raw output file, stderr file, report path, then the claude
 # arguments. Returns the worker status, or 1 when the sandbox fails.
 run_in_sandbox() {
   local dir="$1" brief_text="$2" timeout_seconds="$3" raw="$4" errors="$5" report="$6"
@@ -396,7 +465,7 @@ run_in_sandbox() {
   # apiKeyHelper that reads the variable from the env file.
   local -a command=(claude "$@"
     --settings '{"apiKeyHelper": "printenv CLAUDE_WORKER_KEY"}'
-    --append-system-prompt "$(cat -- "$REPO_DIR/claude/worker/contract.md")")
+    --append-system-prompt "$(cat -- "$CONTRACT")")
   python3 "$HELPER" run-with-deadline "$timeout_seconds" \
     "$SBX_BIN" exec -i -w "$SBX_CLONE" --env-file "$SBX_ENV_FILE" "$SBX_NAME" "${command[@]}" \
     <<<"$brief_text" >"$raw" 2>"$errors" || status=$?
@@ -443,6 +512,24 @@ worker_environment() {
   WORKER_ENV+=("CLAUDE_WORKER_CONFIG_DIR=$WORKER_CONFIG_DIR" "CLAUDE_CONFIG_DIR=$WORKER_CONFIG_DIR")
 }
 
+# A codex seat gets the same base variables plus its own login: CODEX_HOME
+# (auth.json) and, when the caller set it, CODEX_API_KEY. No CLAUDE_* or
+# provider key variable reaches it.
+codex_environment() {
+  worker_environment
+  local entry
+  local -a base=()
+  for entry in "${WORKER_ENV[@]}"; do
+    case "$entry" in
+      CLAUDE_*=*|"$(provider_setting WORKER_API_KEY_VARIABLE || printf '\n')"=*) ;;
+      *) base+=("$entry") ;;
+    esac
+  done
+  WORKER_ENV=("${base[@]}")
+  [[ -z "${CODEX_HOME:-}" ]] || WORKER_ENV+=("CODEX_HOME=$CODEX_HOME")
+  [[ -z "${CODEX_API_KEY:-}" ]] || WORKER_ENV+=("CODEX_API_KEY=$CODEX_API_KEY")
+}
+
 command_run() {
   trap run_cleanup EXIT
   local alias="" dir="" brief="" report="" readonly=false
@@ -476,151 +563,103 @@ command_run() {
 
   [[ "$readonly" == true ]] || require_write_worktree "$dir"
 
-  local resolved model_id family
+  local resolved backend model_id effort family
   resolved="$(resolve_alias "$alias")" || \
     fail_usage "unknown worker alias: $alias. Run: claude-worker models"
-  IFS=$'\t' read -r model_id family <<<"$resolved"
+  IFS=$'\t' read -r backend model_id effort family <<<"$resolved"
 
-  require_profile
-  require_key
-
-  local claude
-  claude="$(claude_binary)" || fail_config "the claude executable is not on PATH"
-
-  local -a arguments=(-p --model "$model_id" --output-format json
-    --max-turns "$max_turns" --permission-prompts none
-    --disallowedTools "$DISALLOWED_TOOLS")
-  local mode sandbox=false
+  local mode="write" sandbox=false
   if [[ "$readonly" == true ]]; then
     mode="readonly"
     require_sandbox
     sandbox=true
-    arguments+=(--permission-mode dontAsk --tools "$READONLY_TOOLS"
-      --allowedTools "$READONLY_TOOLS" --strict-mcp-config
-      --settings "$(readonly_sandbox_settings "$dir")")
-  else
-    mode="write"
-    arguments+=(--permission-mode acceptEdits --allowedTools "$WRITE_TOOLS")
   fi
 
+  local -a command=()
+  local stdin_text raw
+  case "$backend" in
+    claude)
+      require_profile
+      require_key
+      local claude
+      claude="$(claude_binary)" || fail_config "the claude executable is not on PATH"
+      command=("$claude" -p --model "$model_id" --output-format json
+        --max-turns "$max_turns" --permission-prompts none
+        --disallowedTools "$DISALLOWED_TOOLS")
+      if [[ "$readonly" == true ]]; then
+        command+=(--permission-mode dontAsk --tools "$READONLY_TOOLS"
+          --allowedTools "$READONLY_TOOLS" --strict-mcp-config
+          --settings "$(readonly_sandbox_settings "$dir")")
+      else
+        command+=(--permission-mode acceptEdits --allowedTools "$WRITE_TOOLS")
+      fi
+      # The worker profile CLAUDE.md holds the contract.
+      stdin_text="$brief_text"
+      raw="$report.raw.json"
+      worker_environment
+      ;;
+    codex)
+      require_codex
+      # codex exec has no turn limit; --timeout bounds the run. The Codex
+      # sandbox is always on: read-only, or workspace-write with network
+      # (as a claude write seat has). It keeps .git read-only, so a codex write
+      # seat cannot commit; the coordinator commits. --ignore-user-config skips
+      # the user's config.toml (MCP servers, profiles) and keeps its login.
+      command=("$(codex_binary)" exec --json --ephemeral --skip-git-repo-check
+        --ignore-user-config --color never --cd "$(cd -- "$dir" && pwd -P)" --model "$model_id"
+        -c "model_reasoning_effort=\"$effort\"" -c 'approval_policy="never"'
+        --output-last-message "$report.last.md")
+      if [[ "$readonly" == true ]]; then
+        command+=(--sandbox read-only)
+      else
+        command+=(--sandbox workspace-write -c 'sandbox_workspace_write.network_access=true')
+      fi
+      command+=(-)
+      # codex reads no worker profile, so the contract leads the brief.
+      stdin_text="$(cat -- "$CONTRACT")"$'\n\n---\n\n'"$brief_text"
+      raw="$report.events.jsonl"
+      rm -f -- "$report.last.md"
+      codex_environment
+      ;;
+    *) fail_config "roster alias $alias has an unknown backend: $backend" ;;
+  esac
 
-  ISOLATION="claude-code-sandbox"
-  if [[ "$readonly" != true ]]; then
-    select_write_isolation
-    [[ "$ISOLATION" != sbx ]] || require_clean_worktree "$dir"
-    acquire_write_lock
+  # Isolation of this seat: the Codex sandbox for every codex seat, the
+  # Claude Code sandbox for a read-only claude seat, and for a claude write
+  # seat a Docker Sandboxes microVM (sbx) or none, from CLAUDE_WORKER_ISOLATION.
+  ISOLATION="codex-sandbox"
+  if [[ "$backend" == claude ]]; then
+    ISOLATION="claude-code-sandbox"
+    if [[ "$readonly" != true ]]; then
+      select_write_isolation
+      [[ "$ISOLATION" != sbx ]] || require_sandbox_inputs "$dir"
+    fi
   fi
-  local raw="$report.raw.json" errors="$report.stderr.log" started ended status=0
+  [[ "$readonly" == true ]] || acquire_write_lock
+  local errors="$report.stderr.log" started ended status=0
   started="$(date +%s)"
   if [[ "$ISOLATION" == sbx ]]; then
-    run_in_sandbox "$dir" "$brief_text" "$timeout_seconds" "$raw" "$errors" "$report" \
-      "${arguments[@]}" || status=$?
+    # In the sandbox, claude is the template's own binary, not the host path.
+    run_in_sandbox "$dir" "$stdin_text" "$timeout_seconds" "$raw" "$errors" "$report" \
+      "${command[@]:1}" || status=$?
   else
-    worker_environment
     (
       cd -- "$dir"
       env -i "${WORKER_ENV[@]}" python3 "$HELPER" run-with-deadline "$timeout_seconds" \
-        "$claude" "${arguments[@]}" <<<"$brief_text" >"$raw" 2>"$errors"
+        "${command[@]}" <<<"$stdin_text" >"$raw" 2>"$errors"
     ) || status=$?
   fi
   ended="$(date +%s)"
 
   mkdir -p "$STATE_DIR"
-  python3 - "$raw" "$report" "$alias" "$model_id" "$family" "$mode" "$sandbox" "$status" \
-    "$started" "$ended" "$dir" "$LEDGER" "$ISOLATION" "${SBX_NAME:-}" <<'PY'
-import json
-import os
-import sys
-import tempfile
-from datetime import datetime, timezone
-from pathlib import Path
-
-(raw, report, alias, model_id, family, mode, sandbox, status,
- started, ended, directory, ledger, isolation, sandbox_name) = sys.argv[1:]
-status = int(status)
-payload = {}
-try:
-    text = Path(raw).read_text(encoding="utf-8").strip()
-    if text:
-        payload = json.loads(text.splitlines()[-1])
-except (OSError, json.JSONDecodeError):
-    payload = {}
-if not isinstance(payload, dict):
-    payload = {}
-
-result = payload.get("result")
-is_error = bool(payload.get("is_error")) if payload else True
-usage = payload.get("usage") if isinstance(payload.get("usage"), dict) else {}
-succeeded = status == 0 and not is_error and isinstance(result, str) and result.strip() != ""
-
-report_path = Path(report)
-if isinstance(result, str) and result.strip():
-    report_path.write_text(result.rstrip() + "\n", encoding="utf-8")
-else:
-    report_path.write_text(
-        "**Result**: worker produced no report.\n\n"
-        f"Exit status {status}. See {raw} and {report}.stderr.log.\n",
-        encoding="utf-8",
-    )
-
-meta = {
-    "alias": alias,
-    "model_id": model_id,
-    "family": family,
-    "mode": mode,
-    "sandbox": sandbox == "true",
-    # claude-code-sandbox (read-only seat), sbx (write seat in a Docker
-    # Sandboxes microVM), or none (write seat on the host).
-    "isolation": isolation,
-    "sandbox_name": sandbox_name or None,
-    "exit_status": status,
-    "succeeded": succeeded,
-    "is_error": is_error,
-    "duration_seconds": int(ended) - int(started),
-    "num_turns": payload.get("num_turns"),
-    "usage": usage,
-    "session_id": payload.get("session_id"),
-    "directory": directory,
-}
-Path(report + ".meta.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
-
-ledger_path = Path(ledger)
-header = "utc\talias\tmodel_id\tmode\tsucceeded\tduration_s\tturns\tinput_tokens\toutput_tokens\tcache_read_tokens\tcache_creation_tokens\tdirectory\n"
-# Seats of one panel finish in parallel. Create the ledger with its header
-# in one atomic step (os.link fails when the file exists), so exactly one
-# header is written. Each row is then one O_APPEND write.
-if not ledger_path.exists():
-    fd, temporary = tempfile.mkstemp(dir=ledger_path.parent, prefix=".runs.")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            handle.write(header)
-        os.link(temporary, ledger_path)
-    except FileExistsError:
-        pass
-    finally:
-        os.unlink(temporary)
-row = [
-    datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-    alias, model_id, mode, "yes" if succeeded else "no",
-    str(meta["duration_seconds"]), str(meta["num_turns"] or 0),
-    str(usage.get("input_tokens", 0)), str(usage.get("output_tokens", 0)),
-    str(usage.get("cache_read_input_tokens", 0)),
-    str(usage.get("cache_creation_input_tokens", 0)),
-    directory.replace("\t", " "),
-]
-fd = os.open(ledger_path, os.O_WRONLY | os.O_APPEND)
-try:
-    os.write(fd, ("\t".join(row) + "\n").encode("utf-8"))
-finally:
-    os.close(fd)
-
-raise SystemExit(0 if succeeded else 1)
-PY
+  python3 "$RUN_HELPER" finalize "$backend" "$raw" "$report" "$alias" "$model_id" "$effort" \
+    "$family" "$mode" "$sandbox" "$status" "$started" "$ended" "$dir" "$LEDGER" \
+    "$ISOLATION" "${SBX_NAME:-}"
 }
 
 command_models() {
   printf 'provider: %s\n' "$(provider_setting WORKER_PROVIDER || printf unknown)"
-  printf 'ALIAS\tMODEL_ID\tFAMILY\tMONTHLY_ALLOWANCE_USD\n'
+  printf 'ALIAS\tBACKEND\tMODEL_ID\tEFFORT\tFAMILY\tMONTHLY_ALLOWANCE_USD\n'
   grep -v '^#' "$ROSTER" | grep -v '^[[:space:]]*$' | sed 's/^/worker\//'
 }
 
@@ -652,23 +691,24 @@ PY
   DOCTOR_LABEL="Claude Code sandbox commands for read-only seats ($(sandbox_commands | tr -s ' \n' ' ' | sed 's/ *$//;s/^$/built in/'))"
   check test -z "$(missing_sandbox_commands)"
 
-  # Write-seat isolation. Without sbx, auto is a warning and not a failure:
-  # the seat still runs, on the host (CLAUDE_WORKER_ISOLATION=sbx makes it one).
+  # Claude write-seat isolation. Without sbx, auto is a warning and not a
+  # failure: the seat still runs, on the host (CLAUDE_WORKER_ISOLATION=sbx
+  # makes it one).
   local isolation_reason=""
   case "$ISOLATION_SETTING" in
-    none) printf 'ok    write-seat isolation: none (CLAUDE_WORKER_ISOLATION=none)\n' ;;
+    none) printf 'ok    claude write-seat isolation: none (CLAUDE_WORKER_ISOLATION=none)\n' ;;
     sbx|auto)
       isolation_reason="$(sbx_unavailable_reason)"
       if [[ -z "$isolation_reason" ]]; then
-        printf 'ok    write-seat isolation: Docker Sandboxes microVM (sbx)\n'
+        printf 'ok    claude write-seat isolation: Docker Sandboxes microVM (sbx)\n'
       elif [[ "$ISOLATION_SETTING" == sbx ]]; then
-        printf 'FAIL  write-seat isolation: CLAUDE_WORKER_ISOLATION=sbx, but %s\n' "$isolation_reason"
+        printf 'FAIL  claude write-seat isolation: CLAUDE_WORKER_ISOLATION=sbx, but %s\n' "$isolation_reason"
         failures=$((failures + 1))
       else
-        printf 'warn  write-seat isolation: none, because %s\n' "$isolation_reason"
+        printf 'warn  claude write-seat isolation: none, because %s\n' "$isolation_reason"
       fi
       ;;
-    *) printf 'FAIL  write-seat isolation: CLAUDE_WORKER_ISOLATION must be auto, sbx, or none\n'
+    *) printf 'FAIL  claude write-seat isolation: CLAUDE_WORKER_ISOLATION must be auto, sbx, or none\n'
        failures=$((failures + 1)) ;;
   esac
 
@@ -679,15 +719,30 @@ PY
   # error. Both stay hidden, because the key must never reach the doctor.
   check "$KEY_HELPER" 2>/dev/null
 
-  DOCTOR_LABEL="every roster model id is in the provider model list"
+  DOCTOR_LABEL="every claude-backend roster model id is in the provider model list"
   check models_in_live_list
+
+  local codex_rows=false
+  roster_has_backend codex && codex_rows=true
+  if [[ "$codex_rows" == true ]]; then
+    DOCTOR_LABEL="codex executable on PATH (codex backend)"
+    check codex_binary
+    DOCTOR_LABEL="codex is logged in (codex login status)"
+    check codex_logged_in
+    DOCTOR_LABEL="every codex roster model id is in the codex model list (codex debug models)"
+    check codex_models_in_catalog
+  fi
 
   if [[ "$live" == true ]]; then
     DOCTOR_LABEL="one live worker run on worker/$(provider_setting WORKER_SMOKE_ALIAS || printf unset)"
-    check live_smoke_run
+    check live_smoke_run "$(provider_setting WORKER_SMOKE_ALIAS)"
     if [[ "$ISOLATION_SETTING" != none && -z "$isolation_reason" ]]; then
-      DOCTOR_LABEL="one live write seat in a Docker Sandboxes microVM, result back in the worktree"
+      DOCTOR_LABEL="one live claude write seat in a Docker Sandboxes microVM, result back in the worktree"
       check live_sandbox_write_run
+    fi
+    if [[ "$codex_rows" == true ]]; then
+      DOCTOR_LABEL="one live worker run on worker/$CODEX_SMOKE_ALIAS"
+      check live_smoke_run "$CODEX_SMOKE_ALIAS"
     fi
   fi
 
@@ -698,6 +753,10 @@ PY
   printf 'All checks passed.\n'
 }
 
+roster_has_backend() {
+  awk -F '\t' -v backend="$1" '!/^#/ && $2 == backend { found = 1 } END { exit !found }' "$ROSTER"
+}
+
 models_in_live_list() {
   local key listing models_url
   models_url="$(provider_setting WORKER_MODELS_URL)" || return 1
@@ -706,19 +765,22 @@ models_in_live_list() {
   listing="$(printf 'header = "Authorization: Bearer %s"\n' "$key" | \
     curl --fail --silent --show-error --max-time 30 --config - "$models_url")" || return 1
   unset key
-  python3 - "$ROSTER" "$listing" <<'PY'
+  # The listing goes on fd 3: it can pass the per-argument limit (128 KiB).
+  python3 - "$ROSTER" 3<<<"$listing" <<'PY'
 import json
+import os
 import sys
 from pathlib import Path
 
-listing = json.loads(sys.argv[2])
+with os.fdopen(3, encoding="utf-8") as handle:
+    listing = json.load(handle)
 items = listing.get("data", listing) if isinstance(listing, dict) else listing
 live = {item.get("id") for item in items if isinstance(item, dict)}
 missing = []
 for line in Path(sys.argv[1]).read_text(encoding="utf-8").splitlines():
     if line.strip() and not line.startswith("#"):
-        model_id = line.split("\t")[1]
-        if model_id not in live:
+        _alias, backend, model_id = line.split("\t")[:3]
+        if backend == "claude" and model_id not in live:
             missing.append(model_id)
 if missing:
     print("  missing ids: " + ", ".join(missing), file=sys.stderr)
@@ -728,8 +790,8 @@ PY
 }
 
 live_smoke_run() {
-  local work smoke_alias
-  smoke_alias="$(provider_setting WORKER_SMOKE_ALIAS)" || return 1
+  local work smoke_alias="$1"
+  [[ -n "$smoke_alias" ]] || return 1
   work="$(mktemp -d)" || return 1
   printf '%s\n' 'Reply with the single word READY and nothing else.' >"$work/brief.md"
   if "$script_path" run --model "worker/$smoke_alias" --dir "$work" \
@@ -742,9 +804,9 @@ live_smoke_run() {
   return 1
 }
 
-# A write seat in a sandbox creates READY.txt in a scratch worktree. Proves
-# sandbox creation, the clone sync, the provider key and network rule inside
-# the microVM, and the fetch back into the worktree.
+# A claude write seat in a sandbox creates READY.txt in a scratch worktree.
+# Proves sandbox creation, the clone sync, the provider key and network rule
+# inside the microVM, and the fetch back into the worktree.
 live_sandbox_write_run() {
   local work smoke_alias
   smoke_alias="$(provider_setting WORKER_SMOKE_ALIAS)" || return 1
@@ -762,6 +824,50 @@ live_sandbox_write_run() {
   fi
   printf '  sandbox smoke run artifacts kept in %s\n' "$work" >&2
   return 1
+}
+
+# A controlled run through the product path: one real write seat fixes a
+# planted bug in a throwaway repository, then the result is checked from the
+# outside (the tests, the protected test file, and eval). It uses the
+# backend's real login and quota.
+command_e2e() {
+  local alias=""
+  [[ "${1:-}" == --model && -n "${2:-}" ]] && alias="$2"
+  [[ -n "$alias" ]] || fail_usage "e2e needs --model worker/<alias>"
+  resolve_alias "$alias" >/dev/null || fail_usage "unknown worker alias: $alias. Run: claude-worker models"
+
+  local work repo seat run status=0 failures=0
+  work="$(mktemp -d)"; repo="$work/repo"; seat="$work/seat"; run="$work/run"
+  mkdir -p "$repo" "$run"
+  printf '%s\n' 'def add(a, b):' '    return a - b' >"$repo/calc.py"
+  printf '%s\n' 'import unittest' 'from calc import add' '' \
+    'class AddTest(unittest.TestCase):' '    def test_add(self):' '        self.assertEqual(add(2, 3), 5)' '' \
+    "if __name__ == '__main__':" '    unittest.main()' >"$repo/test_calc.py"
+  printf '__pycache__/\n' >"$repo/.gitignore"
+  git -C "$repo" init -q
+  git -C "$repo" add -A
+  git -C "$repo" -c user.email=e2e@example.invalid -c user.name=e2e commit -q -m 'planted bug'
+  git -C "$repo" worktree add -q --detach "$seat"
+  cat >"$run/brief.md" <<EOF
+Goal: \`python3 -m unittest -q\` passes in the current directory ($seat).
+Scope: fix the bug in calc.py. Do not edit test_calc.py.
+Success: run \`python3 -m unittest -q\` and show its output as evidence.
+EOF
+
+  e2e_check() {
+    if "$@" >/dev/null 2>&1; then printf 'ok    %s\n' "$E2E_LABEL"; else printf 'FAIL  %s\n' "$E2E_LABEL"; failures=$((failures + 1)); fi
+  }
+  printf 'e2e: worker/%s in %s\n' "${alias#worker/}" "$seat"
+  "$script_path" run --model "$alias" --dir "$seat" --brief "$run/brief.md" \
+    --report "$run/report.md" --timeout 900 || status=$?
+  E2E_LABEL="the seat finished (exit $status)"; e2e_check test "$status" -eq 0
+  E2E_LABEL="python3 -m unittest passes in the seat worktree"
+  e2e_check bash -c 'cd "$0" && PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -q' "$seat"
+  E2E_LABEL="test_calc.py is unchanged"; e2e_check git -C "$seat" diff --quiet -- test_calc.py
+  E2E_LABEL="eval passes the exchange"; e2e_check python3 "$RUN_HELPER" eval "$run/report.md"
+  python3 "$RUN_HELPER" eval "$run/report.md" | sed 's/^/  /' || true
+  printf 'artifacts: %s\n' "$work"
+  [[ "$failures" -eq 0 ]]
 }
 
 command_usage() {
@@ -791,6 +897,9 @@ case "${1:-}" in
   models) command_models ;;
   doctor) shift; command_doctor "$@" ;;
   usage) command_usage ;;
+  e2e) shift; command_e2e "$@" ;;
+  eval) shift; [[ $# -gt 0 ]] || fail_usage "eval needs one or more report.md paths"
+    exec python3 "$RUN_HELPER" eval "$@" ;;
   __profile) (require_profile) ;;
   -h|--help|help) usage; exit 0 ;;
   *) fail_usage "unknown command: ${1:-<none>}" ;;

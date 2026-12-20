@@ -1,10 +1,13 @@
-# Write seats in Docker Sandboxes
+# Claude write seats in Docker Sandboxes
 
 ## Context
 
 A pstack write seat (implementation, arena runner, architect runner, swarm
-worker that edits) runs a non-Claude model with `acceptEdits` and Bash. On the
-host, that process can read and change everything that your user can. Docker
+worker that edits) runs a non-Claude model with `acceptEdits` and Bash. A
+codex seat runs in the Codex sandbox (`workspace-write`: edits only in its
+worktree, `.git` read-only). A claude-backend write seat has no such sandbox:
+on the host, that process can read and change everything that your user can.
+This design covers the claude backend only. Docker
 Sandboxes runs a coding agent in a microVM with its own Linux kernel, its own
 Docker Engine, and a host-side network proxy
 ([Docker Sandboxes](https://docs.docker.com/ai/sandboxes/),
@@ -181,12 +184,14 @@ write seat. The fake `sbx` in `test.sh` models the documented contract only.
 ## Validation
 
 1. On the Mac: install as above, then `./test.sh --repo-only` and
-   `claude-worker doctor --live`. Expected: `ok    write-seat isolation:
+   `claude-worker doctor --live`. Expected: `ok    claude write-seat isolation:
    Docker Sandboxes microVM (sbx)` and the live sandbox write seat `ok`.
-2. In a scratch repository on the Mac: `/pstack:arena add a --json flag to
-   <a small script>. 3 candidates.` Expected: the worker seats' meta files
-   have `"isolation": "sbx"`, `sbx ls` is empty after the run, and the
-   candidate worktrees hold the worker edits.
-3. In a cloud session: `claude-worker doctor`. Expected: `warn  write-seat
-   isolation: none, because the sbx CLI is not installed`. A write seat prints
-   `warning: isolation none` and still succeeds.
+2. On the Mac: `claude-worker e2e --model worker/minimax-m4`. Expected: every
+   line `ok`, `"isolation": "sbx"` in the seat's `report.md.meta.json`, and
+   `sbx ls` empty after the run. Then, in a scratch repository with a change,
+   `/pstack:interrogate`. Expected: the `worker/minimax-m4` adversary (the
+   claude write seat of the role table) has `"isolation": "sbx"`, and the
+   codex seats have `"isolation": "codex-sandbox"`.
+3. In a cloud session: `claude-worker doctor`. Expected: `warn  claude
+   write-seat isolation: none, because the sbx CLI is not installed`. A claude
+   write seat prints `warning: isolation none` and still succeeds.
