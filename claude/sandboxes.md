@@ -81,9 +81,17 @@ does these steps:
 6. **Remove.** `sbx rm --force cw-<id>`. When step 5 fails, the sandbox stays
    for inspection and standard error names it.
 
-Precondition: the worktree is clean, because clone mode copies commits only.
-The coordinator commits the changes that it copies into a worktree
-(`claude/rules/pstack-workers.md`). A dirty worktree exits 2.
+Preconditions, checked before the sandbox exists (exit 2 when one fails):
+
+- The worktree is clean. The clone has the worktree commit only, so the
+  coordinator commits the changes that it copies into a worktree
+  (`claude/rules/pstack-workers.md`).
+- The worktree has no ignored files (installed dependencies, build output,
+  generated fixtures). They are not in the clone, so the seat would see a
+  different tree than a host run. `sbx cp` could copy them, but a dependency
+  tree built on the host holds binaries for the host, not for the Linux
+  microVM. The worker installs or builds them in the sandbox, or the seat runs
+  with `CLAUDE_WORKER_ISOLATION=none`.
 
 ## Hosts
 

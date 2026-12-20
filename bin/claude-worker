@@ -345,12 +345,22 @@ select_write_isolation() {
   esac
 }
 
-# Clone mode copies only commits, so a write seat in a sandbox needs a clean
-# worktree: the coordinator commits the changes it copies into the worktree.
+# The sandbox gets a clone of the worktree commit and nothing else, so the
+# seat must not depend on files that Git does not carry:
+# - uncommitted changes: the coordinator commits what it copies in;
+# - ignored files (installed dependencies, build output, generated fixtures):
+#   they are not in the clone, and copying them would also bring binaries
+#   built for the host, not for the Linux microVM. The worker builds them in
+#   the sandbox.
+# Either case would give a different result than a host run, so it exits 2.
 require_sandbox_inputs() {
-  local dir="$1"
+  local dir="$1" ignored
   [[ -z "$(git -C "$dir" status --porcelain --untracked-files=normal)" ]] || \
     fail_usage "a write seat in a sandbox needs a clean worktree, because clone mode copies only commits. Commit the changes in $dir first, or set CLAUDE_WORKER_ISOLATION=none."
+  ignored="$(git -C "$dir" status --porcelain --ignored=matching --untracked-files=normal | \
+    sed -n 's/^!! //p' | head -n 5 | tr '\n' ' ')"
+  [[ -z "$ignored" ]] || \
+    fail_usage "a write seat in a sandbox cannot use ignored files of $dir (${ignored% }), because the sandbox clone has only committed files. Use a fresh worktree and let the worker install or build them in the sandbox, or set CLAUDE_WORKER_ISOLATION=none."
 }
 
 # Print the main working tree of the repository that holds $1.

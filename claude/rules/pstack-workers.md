@@ -52,9 +52,11 @@ Do this in place of one Agent tool call.
    backend in its own microVM in clone mode, and brings the result back into
    the worktree: the commits that the worker made stay commits, and its other
    edits are uncommitted, as in a host run. A codex seat always runs in the
-   Codex sandbox instead. You launch the seat the same way. The worktree must
-   be clean before the launch, because clone mode copies only commits; a dirty
-   worktree exits 2.
+   Codex sandbox instead. You launch the seat the same way. The clone holds
+   only committed files, so before the launch the worktree must be clean and
+   hold no ignored files (installed dependencies, build output); either case
+   exits 2. Use a fresh worktree and tell the worker to install or build what
+   it needs.
 2. **Brief.** Write the brief to a file under
    `$(git rev-parse --path-format=absolute --git-common-dir)/claude-worker/<utc-timestamp>-<role>-<n>/brief.md`.
    That directory is inside `.git`, so a brief is never committed. The brief

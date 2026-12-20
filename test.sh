@@ -847,6 +847,20 @@ assert m["succeeded"] and m["isolation"] == "sbx" and m["sandbox_name"].startswi
   git -C "$repo" config --unset user.name; git -C "$repo" config --unset user.email
 
   status=0
+  mkdir -p "$(git -C "$seat" rev-parse --git-common-dir)/info"
+  printf 'build/\n' >>"$(git -C "$seat" rev-parse --git-common-dir)/info/exclude"
+  mkdir -p "$seat/build" && printf 'host binary\n' >"$seat/build/tool"
+  run_sbx_worker run --model worker/kimi-k3.1 --dir "$seat" --brief "$dir/briefs/brief.md" \
+    --report "$dir/briefs/ignored.md" >/dev/null 2>"$dir/ignored.err" || status=$?
+  expect "a sandboxed write seat whose worktree has ignored files exits 2 and names them" bash -c \
+    '[[ "$0" == 2 ]] && grep -q "cannot use ignored files" "$1" && grep -qF "build/" "$1"' "$status" "$dir/ignored.err"
+  status=0
+  CLAUDE_WORKER_ISOLATION=none run_sbx_worker run --model worker/kimi-k3.1 --dir "$seat" --brief "$dir/briefs/brief.md" \
+    --report "$dir/briefs/ignored-host.md" >/dev/null 2>&1 || status=$?
+  expect "the same worktree runs on the host with CLAUDE_WORKER_ISOLATION=none" test "$status" -eq 0
+  rm -rf "$seat/build"
+
+  status=0
   echo commit-and-edit >"$dir/edit"
   run_sbx_worker run --model worker/kimi-k3.1 --dir "$seat" --brief "$dir/briefs/brief.md" \
     --report "$dir/briefs/commit.md" >/dev/null 2>&1 || status=$?
