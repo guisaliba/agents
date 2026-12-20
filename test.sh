@@ -811,8 +811,10 @@ EOF
     --report "$dir/briefs/edit.md" >/dev/null 2>"$dir/edit.err" || status=$?
   expect "a sandboxed write seat exits 0" test "$status" -eq 0
   expect "auto isolation with a working sbx prints no warning" bash -c '! grep -q "isolation none" "$0"' "$dir/edit.err"
+  # git worktree list prints the physical path; the macOS temporary directory
+  # is under the /var -> /private/var symlink.
   expect "the sandbox is created in clone mode from the main checkout, not the worktree" \
-    grep -qE "^create --clone --name cw-[0-9]+-[0-9]+-[0-9]+ .* claude $repo\$" "$state/calls"
+    grep -qE "^create --clone --name cw-[0-9]+-[0-9]+-[0-9]+ .* claude $(cd "$repo" && pwd -P)\$" "$state/calls"
   expect "the sandbox may reach only the provider host that the profile names" \
     grep -qE "^policy allow network --sandbox cw-[^ ]+ opencode.ai\$" "$state/calls"
   expect "the clone starts at the worktree HEAD, fetched by id from the read-only source" \
