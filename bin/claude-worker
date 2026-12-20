@@ -412,7 +412,9 @@ sbx_prepare() {
   sbx_quiet create --clone --name "$SBX_NAME" --pull missing --no-progress \
     --cpus "$SBX_CPUS" --memory "$SBX_MEMORY" claude "$main" || return 1
   host="$(provider_host)"
-  [[ -z "$host" ]] || sbx_quiet policy allow network "$SBX_NAME" "$host" || return 1
+  # The rule is scoped with --sandbox (sbx policy allow network
+  # [--sandbox SANDBOX] RESOURCES): it applies to this seat only.
+  [[ -z "$host" ]] || sbx_quiet policy allow network --sandbox "$SBX_NAME" "$host" || return 1
   SBX_CLONE="$("$SBX_BIN" exec "$SBX_NAME" pwd 2>>"$SBX_LOG")" || return 1
   [[ -n "$SBX_CLONE" ]] || return 1
   sbx_quiet exec -w "$SBX_CLONE" "$SBX_NAME" \

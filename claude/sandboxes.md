@@ -47,9 +47,11 @@ does these steps:
    - Fact: without `--memory`, a sandbox gets 50% of host memory
      ([sbx create](https://docs.docker.com/reference/cli/sbx/create/)). A panel
      runs several seats at once, so the default here is 2 CPUs and 4 GiB.
-2. **Network.** `sbx policy allow network cw-<id> <provider host>`.
-   - Fact: a rule with a sandbox name applies to that sandbox only, and a deny
-     rule wins over an allow rule
+2. **Network.** `sbx policy allow network --sandbox cw-<id> <provider host>`.
+   - Fact: the usage is `sbx policy allow network [--sandbox SANDBOX]
+     RESOURCES`, and `--sandbox` scopes the rule to one sandbox
+     ([sbx policy allow network](https://docs.docker.com/reference/cli/sbx/policy/allow/network/)).
+     A deny rule wins over an allow rule
      ([Policies](https://docs.docker.com/ai/sandboxes/security/policy/)).
 3. **Sync.** In the clone: `git fetch <source> <worktree HEAD>` and
    `git checkout -B claude-worker-seat <worktree HEAD>`. The seat starts at the

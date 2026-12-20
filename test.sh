@@ -728,7 +728,9 @@ case "$command_name" in
     printf '%s\n' "$main" >"$state/$name.main"
     git -C "$main" remote add "sandbox-$name" "$state/$name"
     ;;
-  policy) [[ "$1 $2" == "allow network" ]] ;;
+  # Documented form only: sbx policy allow network [--sandbox SANDBOX] RESOURCES
+  # (https://docs.docker.com/reference/cli/sbx/policy/allow/network/).
+  policy) [[ "$1 $2" == "allow network" && "$#" -eq 5 && "$3" == --sandbox && -d "$state/$4" ]] ;;
   exec)
     workdir="" env_file=""
     while [[ "$1" == -* ]]; do
@@ -812,7 +814,7 @@ EOF
   expect "the sandbox is created in clone mode from the main checkout, not the worktree" \
     grep -qE "^create --clone --name cw-[0-9]+-[0-9]+-[0-9]+ .* claude $repo\$" "$state/calls"
   expect "the sandbox may reach only the provider host that the profile names" \
-    grep -qE "^policy allow network cw-[^ ]+ opencode.ai\$" "$state/calls"
+    grep -qE "^policy allow network --sandbox cw-[^ ]+ opencode.ai\$" "$state/calls"
   expect "the clone starts at the worktree HEAD, fetched by id from the read-only source" \
     grep -qF "fetch --quiet --no-tags $repo $base" "$state/calls"
   expect "the worker edit is back in the worktree as an uncommitted file, HEAD unchanged" bash -c \
