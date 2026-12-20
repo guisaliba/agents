@@ -836,6 +836,16 @@ assert m["succeeded"] and m["isolation"] == "sbx" and m["sandbox_name"].startswi
 
   git -C "$seat" clean -qfd
   status=0
+  echo none >"$dir/edit"
+  git -C "$repo" config user.name "Fixture Person"
+  git -C "$repo" config user.email "fixture@example.com"
+  run_sbx_worker run --model worker/kimi-k3.1 --dir "$seat" --brief "$dir/briefs/brief.md" \
+    --report "$dir/briefs/identity.md" >/dev/null 2>&1 || status=$?
+  expect "the clone gets the Git identity of the worktree, because it has its own Git configuration" bash -c \
+    '[[ "$0" == 0 ]] && grep -qx "exec -w .* cw-[^ ]* git config user.name Fixture Person" "$1" &&
+      grep -qx "exec -w .* cw-[^ ]* git config user.email fixture@example.com" "$1"' "$status" "$state/calls"
+  git -C "$repo" config --unset user.name; git -C "$repo" config --unset user.email
+
   status=0
   echo commit-and-edit >"$dir/edit"
   run_sbx_worker run --model worker/kimi-k3.1 --dir "$seat" --brief "$dir/briefs/brief.md" \

@@ -301,7 +301,9 @@ PY
 #   1. sbx create --clone from the main checkout (clone mode refuses a linked
 #      worktree). The host repository is read-only at $SBX_SOURCE inside.
 #   2. The clone checks out the HEAD commit of the seat's linked worktree,
-#      fetched from $SBX_SOURCE, so the seat starts where the worktree is.
+#      fetched from $SBX_SOURCE, so the seat starts where the worktree is. It
+#      gets the Git identity of the worktree, because the clone has its own
+#      Git configuration.
 #   3. claude -p runs in the clone, with the provider settings and key passed
 #      for this one command. The host ~/.claude-worker is not in the sandbox.
 #   4. Uncommitted edits become one marked commit. The host fetches the result
@@ -406,7 +408,7 @@ sbx_cleanup() {
 # Create the sandbox and put the clone at the worktree HEAD. Sets SBX_NAME
 # and SBX_CLONE. Returns non-zero when a step fails (see $SBX_LOG).
 sbx_prepare() {
-  local dir="$1" base="$2" main host
+  local dir="$1" base="$2" main host key value
   main="$(main_worktree "$dir")"
   SBX_NAME="cw-$(date +%s)-$$-$RANDOM"
   sbx_quiet create --clone --name "$SBX_NAME" --pull missing --no-progress \
@@ -419,7 +421,13 @@ sbx_prepare() {
   [[ -n "$SBX_CLONE" ]] || return 1
   sbx_quiet exec -w "$SBX_CLONE" "$SBX_NAME" \
     git -c safe.directory='*' fetch --quiet --no-tags "$SBX_SOURCE" "$base" || return 1
-  sbx_quiet exec -w "$SBX_CLONE" "$SBX_NAME" git checkout --quiet -B claude-worker-seat "$base"
+  sbx_quiet exec -w "$SBX_CLONE" "$SBX_NAME" git checkout --quiet -B claude-worker-seat "$base" || return 1
+  # The clone has its own Git configuration, so a worker commit would have
+  # no identity. It gets the identity that Git uses in the worktree.
+  for key in user.name user.email; do
+    value="$(git -C "$dir" config --get "$key" || true)"
+    [[ -z "$value" ]] || sbx_quiet exec -w "$SBX_CLONE" "$SBX_NAME" git config "$key" "$value" || return 1
+  done
 }
 
 # Commit leftover edits in the clone, fetch the result into the worktree,

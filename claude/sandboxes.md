@@ -56,6 +56,11 @@ does these steps:
 3. **Sync.** In the clone: `git fetch <source> <worktree HEAD>` and
    `git checkout -B claude-worker-seat <worktree HEAD>`. The seat starts at the
    commit of its worktree, also when only that worktree has the commit.
+   The clone then gets `user.name` and `user.email` as Git resolves them in
+   the worktree.
+   - Fact: "The private clone has its own Git configuration"
+     ([Isolation](https://docs.docker.com/ai/sandboxes/security/isolation/)),
+     so without this step a worker commit has no identity.
 4. **Run.** `sbx exec -i -w <clone> --env-file <file> cw-<id> claude -p ...`
    with the same model, tools, and permission mode as a host write seat.
    - Fact: the host `~/.claude` is not in the sandbox
