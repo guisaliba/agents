@@ -1084,10 +1084,16 @@ assert json.load(open(sys.argv[1]))["enabledPlugins"]["cc-plugin-you-should-know
   expect "ai-memory is the pinned release or newer" bash -c \
     'source "$0/lib/common.bash"; (require_minimum_version ai-memory "$(sed -n "s/^AI_MEMORY_MIN_VERSION=\"\${AI_MEMORY_MIN_VERSION:-\(.*\)}\"$/\1/p" "$0/apply.sh")") >/dev/null 2>&1' "$REPO_DIR"
   expect "ai-memory service answers" bash -c 'ai-memory status --json >/dev/null 2>&1'
-  expect "the wrapper bypass list matches the installed claude subcommands" bash -c '
+  # Every subcommand of the installed claude must bypass the wrapper; a
+  # missing one would start a managed session. An extra name is harmless, so
+  # a host with an older Claude Code still passes after the list gains a
+  # subcommand of a newer release.
+  expect "the wrapper bypass list covers every installed claude subcommand" bash -c '
     want="$("$(type -P claude)" --help 2>/dev/null | sed -n "/^Commands:/,\$p" | grep -E "^  [a-z]" | awk "{print \$1}" | tr "|" "\n" | sort -u)"
     have="$(sed -n "s/^ *# native subcommands: //p" "$0" | tr " " "\n" | sort -u)"
-    [[ -n "$want" && "$want" == "$have" ]]' "$REPO_DIR/shell/claude.bash"
+    missing="$(comm -23 <(printf "%s\n" "$want") <(printf "%s\n" "$have"))"
+    [[ -z "$missing" ]] || printf "  not in the bypass list: %s\n" $missing >&2
+    [[ -n "$want" && -z "$missing" ]]' "$REPO_DIR/shell/claude.bash"
   expect "bash aliases carry the Claude block" file_contains "$home/.bash_aliases" 'Claude Code ai-memory wrapper >>>'
   printf '\nRun `claude-worker doctor` (and `claude-worker doctor --live`) to check the worker provider.\n'
 }
