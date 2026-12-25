@@ -1,5 +1,5 @@
 # pstack worker roster for claude-worker and ~/.claude/rules/pstack-workers.md.
-# alias<TAB>backend<TAB>model_id<TAB>effort<TAB>family<TAB>monthly_allowance_usd
+# alias<TAB>backend<TAB>model_id<TAB>effort<TAB>family<TAB>monthly_allowance_usd<TAB>fallback
 # A pstack role names a worker as worker/<alias>. claude-worker resolves the alias
 # to a backend and a model id:
 # - claude: headless Claude Code on the provider in provider.env (OpenCode Go).
@@ -13,22 +13,29 @@
 #   from `codex debug models` (codex-cli 0.177.4, 2026-12-13); `claude-worker
 #   doctor` checks every codex model id against that list. The allowance is
 #   "-": the ChatGPT plan limits apply, not a dollar budget.
-kimi-k3.1	claude	kimi-k3.1-pro	-	kimi	60
-glm-5.3	claude	glm-5.3	-	glm	200
-glm-5.3-flash	claude	glm-5.3-flash	-	glm	60
-deepseek-v4.1-flash	claude	deepseek-v4.1-flash	-	deepseek	100
-gpt-6-luna	claude	gpt-6-luna	-	gpt	15
-minimax-m3	claude	minimax-m3	-	minimax	60
-mimo-v2.6-flash	claude	mimo-v2.6-flash	-	mimo	60
-qwen3.8-max	claude	qwen3.8-max	-	qwen	15
-minimax-m4	claude	minimax-m4	-	minimax	15
-qwen4-max	claude	qwen4-max	-	qwen	15
-step-5	claude	step-5	-	step	60
-sol-low	codex	gpt-6.2-sol	low	gpt	-
-sol-medium	codex	gpt-6.2-sol	medium	gpt	-
-sol-high	codex	gpt-6.2-sol	high	gpt	-
-sol-xhigh	codex	gpt-6.2-sol	xhigh	gpt	-
-astra-high	codex	gpt-6.2-astra	high	gpt	-
-astra-xhigh	codex	gpt-6.2-astra	xhigh	gpt	-
-astra-6.3-high	codex	gpt-6.3-astra	high	gpt	-
-astra-6.3-xhigh	codex	gpt-6.3-astra	xhigh	gpt	-
+# fallback: what a codex seat runs while codex cannot (`claude-worker backend
+#   codex off`, a ChatGPT plan usage limit, no codex login): a claude alias, or
+#   "parent" (exit 3: the coordinator runs the seat on its own model). Bulk
+#   seats fall back to deepseek-v4.1-flash-fast (about 4,300 requests per 5
+#   hours on Go, opencode.ai/go on 2026-12-25); the others to the parent.
+#   claude rows have "-".
+kimi-k3.1	claude	kimi-k3.1-pro	-	kimi	60	-
+glm-5.3	claude	glm-5.3	-	glm	200	-
+glm-5.3-flash	claude	glm-5.3-flash	-	glm	60	-
+deepseek-v4.1-flash	claude	deepseek-v4.1-flash	-	deepseek	100	-
+deepseek-v4.1-flash-fast	claude	deepseek-v4.1-flash-fast	-	deepseek	20	-
+gpt-6-luna	claude	gpt-6-luna	-	gpt	15	-
+minimax-m3	claude	minimax-m3	-	minimax	60	-
+mimo-v2.6-flash	claude	mimo-v2.6-flash	-	mimo	60	-
+qwen3.8-max	claude	qwen3.8-max	-	qwen	15	-
+minimax-m4	claude	minimax-m4	-	minimax	15	-
+qwen4-max	claude	qwen4-max	-	qwen	15	-
+step-5	claude	step-5	-	step	60	-
+sol-low	codex	gpt-6.2-sol	low	gpt	-	deepseek-v4.1-flash-fast
+sol-medium	codex	gpt-6.2-sol	medium	gpt	-	deepseek-v4.1-flash-fast
+sol-high	codex	gpt-6.2-sol	high	gpt	-	parent
+sol-xhigh	codex	gpt-6.2-sol	xhigh	gpt	-	parent
+astra-high	codex	gpt-6.2-astra	high	gpt	-	parent
+astra-xhigh	codex	gpt-6.2-astra	xhigh	gpt	-	parent
+astra-6.3-high	codex	gpt-6.3-astra	high	gpt	-	parent
+astra-6.3-xhigh	codex	gpt-6.3-astra	xhigh	gpt	-	parent

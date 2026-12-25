@@ -67,27 +67,32 @@ static_checks() {
     'grep -q "^$(python3 -B "$0" env-value "$1" WORKER_SMOKE_ALIAS)	" "$2"' \
     "$HELPER" "$REPO_DIR/claude/worker/provider.env" "$REPO_DIR/claude/worker/models.tsv"
 
-  expect "roster rows have six fields, a known backend, and unique aliases" python3 -B - "$REPO_DIR/claude/worker/models.tsv" <<'PY'
+  expect "roster rows have seven fields, a known backend, unique aliases, and a valid fallback" python3 -B - "$REPO_DIR/claude/worker/models.tsv" <<'PY'
 import sys
-seen = set()
+rows = {}
 for line in open(sys.argv[1], encoding="utf-8"):
     line = line.rstrip("\n")
     if not line.strip() or line.startswith("#"):
         continue
     fields = line.split("\t")
-    if len(fields) != 6 or fields[0] in seen:
+    if len(fields) != 7 or fields[0] in rows:
         raise SystemExit(f"bad row: {line!r}")
-    _alias, backend, _model, effort, _family, allowance = fields
-    # A claude row has the provider default effort and a dollar allowance; a
-    # codex row has a Codex reasoning effort and the ChatGPT plan limits.
-    if backend == "claude" and (effort != "-" or not allowance.isdigit()):
+    _alias, backend, _model, effort, _family, allowance, fallback = fields
+    # A claude row has the provider default effort, a dollar allowance, and no
+    # fallback; a codex row has a Codex reasoning effort, the ChatGPT plan
+    # limits, and a fallback for the times codex cannot run.
+    if backend == "claude" and (effort != "-" or not allowance.isdigit() or fallback != "-"):
         raise SystemExit(f"bad claude row: {line!r}")
     if backend == "codex" and (effort not in {"low", "medium", "high", "xhigh", "max", "ultra"} or allowance != "-"):
         raise SystemExit(f"bad codex row: {line!r}")
     if backend not in {"claude", "codex"}:
         raise SystemExit(f"unknown backend: {line!r}")
-    seen.add(fields[0])
-raise SystemExit(0 if seen else 1)
+    rows[fields[0]] = fields
+for alias, fields in rows.items():
+    fallback = fields[6]
+    if fields[1] == "codex" and fallback != "parent" and rows.get(fallback, [None, None])[1] != "claude":
+        raise SystemExit(f"fallback of {alias} must be parent or a claude alias: {fallback!r}")
+raise SystemExit(0 if rows else 1)
 PY
   expect "the codex smoke alias is a codex row of the roster" bash -c \
     'alias="$(sed -n "s/^CODEX_SMOKE_ALIAS=\"\(.*\)\"$/\1/p" "$0")"; grep -q "^$alias	codex	" "$1"' \
@@ -555,6 +560,11 @@ case "$mode" in
   fail)
     printf '%s\n' '{"type":"error","message":"unexpected status 401 Unauthorized"}' '{"type":"turn.failed","error":{"message":"401"}}'
     exit 1 ;;
+  limit)
+    # The ChatGPT plan usage-limit message of codex-cli 0.177.4.
+    printf '%s\n' '{"type":"error","message":"You'"'"'ve hit your usage limit. Visit https://chatgpt.com/settings/usage to purchase more credits or try again at Dec 29th, 2026 3:00 PM."}' \
+      '{"type":"turn.failed","error":{"message":"usage limit"}}'
+    exit 1 ;;
 esac
 FAKE
   } >"$path"
@@ -697,6 +707,85 @@ assert r["passed"] and r["cost"]["commands"] == 1' "$runs/report.md.eval.json"
   expect "e2e fails when the seat does not fix the bug" bash -c \
     '[[ "$0" == 1 ]] && grep -qx "FAIL  python3 -m unittest passes in the seat worktree" "$1"' "$status" "$runs/e2e.out"
   echo ok >"$dir/mode"
+}
+
+# --- codex backend switch and fallback -----------------------------------------
+
+codex_switch_fixtures() {
+  printf '\n== claude-worker codex switch and fallback fixtures\n'
+  local dir="$FIXTURE_ROOT/codex-switch"
+  local home="$dir/home" profile="$dir/home/.claude-worker" clogs="$dir/claude-logs" xlogs="$dir/codex-logs"
+  local repo="$dir/repo" work="$dir/work" runs="$dir/runs" off="$dir/home/.local/state/claude-worker/codex-off"
+  mkdir -p "$home/.config/ai-memory" "$profile" "$clogs" "$xlogs" "$repo" "$runs" "$dir/tmp"
+  git -C "$repo" init -q
+  git -C "$repo" -c user.email=fixture@example.com -c user.name=fixture commit -q --allow-empty -m init
+  git -C "$repo" worktree add -q --detach "$work"
+  printf 'OPENCODE_API_KEY=sk-switch-fixture\n' >"$home/.config/ai-memory/env"
+  printf '%s\n' "{\"apiKeyHelper\": \"$REPO_DIR/bin/claude-worker-key\", \"env\": {\"ANTHROPIC_BASE_URL\": \"https://opencode.ai/inference/go/anthropic\"}}" >"$profile/settings.json"
+  make_fake_claude "$dir/claude" "$clogs" "$dir/claude-mode"
+  make_fake_codex "$dir/codex" "$xlogs" "$dir/codex-mode"
+  printf 'Switch fixture task.\n' >"$runs/brief.md"
+  echo ok >"$dir/claude-mode"
+
+  run_switch_worker() {
+    env HOME="$home" XDG_STATE_HOME="$home/.local/state" CLAUDE_WORKER_CONFIG_DIR="$profile" \
+      CLAUDE_WORKER_CLAUDE_BIN="$dir/claude" CLAUDE_WORKER_CODEX_BIN="$dir/codex" CODEX_HOME="$home/.codex" \
+      TMPDIR="$dir/tmp" "$REPO_DIR/bin/claude-worker" "$@"
+  }
+
+  local status=0
+  expect "the codex backend starts on" test "$(run_switch_worker backend codex status)" == "codex backend: on"
+  run_switch_worker backend codex off >/dev/null
+  expect "backend codex off turns it off and records why" \
+    grep -q "^turned off by hand on " "$off"
+
+  echo ok >"$dir/codex-mode"; rm -f "$xlogs/argv"; status=0
+  run_switch_worker run --model worker/sol-low --dir "$work" --brief "$runs/brief.md" --report "$runs/off.md" >/dev/null 2>"$runs/off.err" || status=$?
+  expect "while codex is off, a bulk codex seat runs its fallback and makes no codex call" bash -c \
+    '[[ "$0" == 0 && ! -e "$1" ]] && grep -A1 -x -- --model "$2" | grep -qx deepseek-v4.1-flash-fast &&
+      grep -q "runs on its fallback worker/deepseek-v4.1-flash-fast" "$3"' "$status" "$xlogs/argv" "$clogs/argv" "$runs/off.err"
+  expect "the fallback meta records the codex alias it stood in for" python3 -B -c '
+import json, sys
+m = json.load(open(sys.argv[1]))
+assert m["succeeded"] and m["backend"] == "claude" and m["alias"] == "worker/deepseek-v4.1-flash-fast"
+assert m["fallback_from"] == "worker/sol-low", m' "$runs/off.md.meta.json"
+
+  status=0
+  run_switch_worker run --model worker/sol-high --dir "$work" --brief "$runs/brief.md" --report "$runs/parent.md" >/dev/null 2>"$runs/parent.err" || status=$?
+  expect "while codex is off, a codex seat with fallback parent exits 3 and says to use the parent model" bash -c \
+    '[[ "$0" == 3 ]] && grep -q "has fallback parent: run this seat on the parent model" "$1" && grep -q "backend codex on" "$1"' \
+    "$status" "$runs/parent.err"
+  CLAUDE_WORKER_PROVIDER_FILE=/nonexistent run_switch_worker doctor >"$runs/doctor.out" 2>&1 </dev/null || true
+  expect "doctor warns that the codex backend is off" grep -q "^warn  codex backend is off (turned off by hand" "$runs/doctor.out"
+
+  run_switch_worker backend codex on >/dev/null
+  rm -f "$xlogs/argv"; status=0
+  run_switch_worker run --model worker/sol-low --dir "$work" --brief "$runs/brief.md" --report "$runs/on.md" >/dev/null 2>&1 || status=$?
+  expect "backend codex on sends codex seats to codex again" bash -c \
+    '[[ "$0" == 0 && -e "$1" && ! -e "$2" ]] && python3 -B -c "import json,sys; assert json.load(open(sys.argv[1]))[\"fallback_from\"] is None" "$3"' \
+    "$status" "$xlogs/argv" "$off" "$runs/on.md.meta.json"
+  git -C "$work" clean -qfd
+
+  echo limit >"$dir/codex-mode"; rm -f "$xlogs/argv" "$clogs/argv"; status=0
+  run_switch_worker run --model worker/sol-medium --dir "$work" --brief "$runs/brief.md" --report "$runs/limit.md" >/dev/null 2>"$runs/limit.err" || status=$?
+  expect "a codex usage limit turns codex off with the reset time, and the seat finishes on its fallback" bash -c \
+    '[[ "$0" == 0 && -e "$1" ]] && grep -q "usage limit on .*hit your usage limit.*try again at Dec 29th, 2026 3:00 PM" "$2" &&
+      grep -A1 -x -- --model "$3" | grep -qx deepseek-v4.1-flash-fast' "$status" "$xlogs/argv" "$off" "$clogs/argv"
+  expect "the usage-limit run leaves a fallback report and meta" python3 -B -c '
+import json, sys
+m = json.load(open(sys.argv[1]))
+assert m["succeeded"] and m["fallback_from"] == "worker/sol-medium", m' "$runs/limit.md.meta.json"
+  rm -f "$xlogs/argv"; status=0
+  run_switch_worker run --model worker/sol-low --dir "$work" --brief "$runs/brief.md" --report "$runs/after.md" >/dev/null 2>&1 || status=$?
+  expect "after the usage limit, the next codex seat makes no codex call" bash -c '[[ "$0" == 0 && ! -e "$1" ]]' "$status" "$xlogs/argv"
+  run_switch_worker backend codex on >/dev/null
+
+  echo nologin >"$dir/codex-mode"; status=0
+  run_switch_worker run --model worker/sol-low --dir "$work" --brief "$runs/brief.md" --report "$runs/nologin.md" >/dev/null 2>"$runs/nologin.err" || status=$?
+  expect "without a codex login, a bulk codex seat runs its fallback" bash -c \
+    '[[ "$0" == 0 ]] && grep -q "codex is not logged in" "$1"' "$status" "$runs/nologin.err"
+  echo ok >"$dir/codex-mode"
+  git -C "$work" clean -qfd
 }
 
 # --- apply.sh fixtures (offline functions only) ---------------------------
@@ -1113,6 +1202,7 @@ static_checks
 helper_fixtures
 worker_fixtures
 codex_fixtures
+codex_switch_fixtures
 apply_fixtures
 key_source_fixtures
 cloud_fixtures

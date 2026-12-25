@@ -64,23 +64,30 @@ the list that the installed codex uses (the bundled catalog of codex-cli
 entry on OpenCode Go: a model family other than GPT, and seats that run
 without codex.
 
-### OpenCode Go fallback
+### When codex cannot run
 
-Use this table when Codex is not available (no login, or the ChatGPT plan
-limit is reached): put the alias on the role line in `rules/pstack-models.md`.
+Codex cannot run when the switch is off (`claude-worker backend codex off`),
+after a ChatGPT plan usage limit, or without a codex login. Then each codex
+seat runs the `fallback` of its roster row, with no codex call:
 
-| Seats | Alias | Why |
+| Codex aliases | Fallback | Why |
 | --- | --- | --- |
-| Hillclimb, swarm workers, `how` explorer, `why` investigators | `worker/deepseek-v4.1-flash` | Many runs per task: AA 32 at about 43,300 requests per 5 hours |
-| Feature, refactoring, bug fix, reflect tooling | `worker/step-5` | AA 40 at about 1,700 requests per 5 hours. OpenCode labels Step 5 "Limited time" |
-| Perf issue, arena and architect runners, cross-judge, interrogate | `worker/minimax-m4`, then `worker/qwen4-max` for a second family | Few runs per task: AA 47 and 43 at about 790 and 463 requests per 5 hours |
+| `sol-low`, `sol-medium` (swarm, hillclimb, `how` explorer) | `worker/deepseek-v4.1-flash-fast` | Many runs per task. Measured: about 2.5 times faster than `deepseek-v4.1-flash` in `claude-worker e2e`, the same model version (`deepseek-v4.1-flash-1214`), at about 4,300 requests per 5 hours on Go against 43,300 |
+| every other codex alias | `parent` | The seat runs on Opus: `claude-worker` exits 3, and the coordinator runs the seat itself. The cross-judge cannot be the parent's vendor, so it takes the next entry, `worker/minimax-m4` |
 
-AA is the Artificial Analysis Intelligence Index v5.0.2. The request figures
-are the OpenCode estimates for Go on https://opencode.ai/go. Both are from
-2026-12-13. Every Go plan model draws from one allowance, and the 5-hour
-limit is 20% of the monthly allowance, so one slow model can stop all the
-others: Kimi K3.1 Pro allows only about 588 requests per 5 hours. A
-`claude-worker e2e` run on each of these models passed on 2026-12-13.
+- A codex run that hits the usage limit writes the reason, with the reset
+  time that codex prints, to `~/.local/state/claude-worker/codex-off`, then
+  runs the same seat on its fallback. Later codex seats make no codex call.
+- `claude-worker backend codex status` shows the switch, and
+  `claude-worker doctor` warns while it is off. After the limit resets, run
+  `claude-worker backend codex on`.
+- The fallback seat's meta file records `fallback_from` (the codex alias).
+
+The request figures are the OpenCode estimates for Go on
+https://opencode.ai/go (2026-12-25). Every Go plan model draws from one
+allowance, and the 5-hour limit is 20% of the monthly allowance, so one
+scarce model can stop all the others: Kimi K3.1 Pro allows about 588
+requests per 5 hours, MiniMax M4 about 790.
 
 ## claude-worker
 
@@ -91,6 +98,7 @@ claude-worker doctor [--live] # profile, key, live model ids, codex login, optio
 claude-worker usage           # tokens per model from the local ledger
 claude-worker eval <report.md>...         # deterministic score of each exchange
 claude-worker e2e --model worker/<alias>  # one real write seat on a planted bug
+claude-worker backend codex on|off|status # the codex switch (see "When codex cannot run")
 claude-worker-key             # the apiKeyHelper; prints the key, or why it is missing
 ```
 
@@ -131,8 +139,8 @@ codex exec --json --ephemeral --skip-git-repo-check --ignore-user-config --color
 
 - Login: the Codex login of the machine (`~/.codex/auth.json`, or
   `CODEX_HOME`). `--ignore-user-config` skips `config.toml` (MCP servers,
-  profiles) and keeps the login. `codex login status` must pass, or the seat
-  exits 3.
+  profiles) and keeps the login. Without a passing `codex login status`, the
+  seat runs its roster fallback (see [When codex cannot run](#when-codex-cannot-run)).
 - The seat gets the same small environment as a claude seat, plus
   `CODEX_HOME` and `CODEX_API_KEY` when set, and none of the `CLAUDE_*` or
   provider key variables.
