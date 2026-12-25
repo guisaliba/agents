@@ -21,7 +21,7 @@ table, and the OpenCode Go workers.
 `apply.sh --cloud`, which installs:
 
 - `~/.claude/CLAUDE.md` and the pstack rules (`pstack-models.md`,
-  `pstack-workers.md`), with Opus as the main model;
+  `pstack-workers.md`), with Opus 5.6 (`claude-opus-5-6`) as the main model;
 - the pstack plugin;
 - the worker profile (`~/.claude-worker`) and `claude-worker`, linked into
   `/usr/local/bin`;

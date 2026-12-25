@@ -40,7 +40,8 @@ format.
 
 | Role | Model | Plan |
 | --- | --- | --- |
-| Main session, judgment, prose, hardest tasks | Opus | Claude Pro |
+| Main session | Opus 5.6 (`claude-opus-5-6`, set by `apply.sh`) | Claude Pro |
+| Judgment, prose, hardest tasks (Claude subagents) | `opus` (Claude Code 2.1.358 runs it as `claude-opus-5-6`) | Claude Pro |
 | Feature, refactoring, bug fix | `worker/astra-high` | ChatGPT (Codex) |
 | Perf issue | `worker/sol-xhigh` | ChatGPT (Codex) |
 | Hillclimb, `how` explorer | `worker/sol-medium` | ChatGPT (Codex) |
@@ -177,7 +178,7 @@ Each item tests one open question. Record the result in the PR that promotes
 this branch to `main`.
 
 1. **Pro login, Opus main.** Run `claude`, then `/status`. Expected: a claude.ai
-   login, model `opus`, no `Anthropic base URL` line.
+   login, model `claude-opus-5-6` (Opus 5.6), no `Anthropic base URL` line.
 2. **Worker profile and key.** Run `claude-worker doctor`. Expected: every
    check `ok`. The roster model ids are a **hypothesis** derived from the
    OpenCode Go documentation; a failed id check prints the live ids, so correct

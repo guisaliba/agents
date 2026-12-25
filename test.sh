@@ -821,10 +821,10 @@ apply_fixtures() {
   expect "managed rules are installed" bash -c \
     'for r in pstack-models.md pstack-workers.md; do cmp -s "$0/claude/rules/$r" "$1/.claude/rules/$r" || exit 1; done' \
     "$REPO_DIR" "$home"
-  expect "main settings select Opus and allow claude-worker runs" python3 -B -c '
+  expect "main settings select Opus 5.6 (claude-opus-5-6) and allow claude-worker runs" python3 -B -c '
 import json, sys
 d = json.load(open(sys.argv[1]))
-assert d["model"] == "opus" and "Bash(claude-worker run *)" in d["permissions"]["allow"]' "$home/.claude/settings.json"
+assert d["model"] == "claude-opus-5-6" and "Bash(claude-worker run *)" in d["permissions"]["allow"]' "$home/.claude/settings.json"
   expect "worker settings use provider.env and claude-worker-key" python3 -B -c '
 import json, sys
 d = json.load(open(sys.argv[1]))
