@@ -75,10 +75,10 @@ Do this in place of one Agent tool call.
    not ask it to commit. Commit its diff yourself.
 4. **Collect.** Wait for every background command to finish. `claude-worker`
    exits 0 on success, 1 when the worker run failed, 2 on a usage error, and 3
-   when the backend is not configured: the worker profile, the provider API
-   key, the `codex` executable or its login, or the sandbox commands (`bwrap`
-   and `socat` on Linux). Read `report.md` and `report.md.meta.json` for each
-   seat.
+   when the seat cannot run here: the worker profile, the provider API key,
+   or the sandbox commands (`bwrap` and `socat` on Linux) are missing, or
+   codex is unavailable and the seat's fallback is `parent` (see Failures).
+   Read `report.md` and `report.md.meta.json` for each seat.
 5. **Score.** Run `claude-worker eval <report.md>...` on the panel's reports.
    It scores each exchange from files and Git state only: the run result,
    the brief paths, the report sections, the claimed changed files against
@@ -93,9 +93,22 @@ Do this in place of one Agent tool call.
 
 - Exit 1: count the seat as a dropout and apply the calling skill's dropout rule
   (for example arena continues with N-1). Say which seat dropped and why.
-- Exit 3: stop routing to `claude-worker` for this task. Tell the user the reason
-  that `claude-worker` printed, run the seat with `inherit-parent` instead, and
-  say so in the reply.
+- Codex unavailable: while codex cannot run (the switch
+  `claude-worker backend codex off`, a ChatGPT plan usage limit, no codex
+  login), a codex seat runs its roster fallback by itself. Its report is a
+  normal report, its meta file has `fallback_from`, and standard error says
+  so. You launch the seat the same way. A codex usage limit turns the switch
+  off, so later codex seats make no codex call. Tell the user once per task
+  that codex is off, with the reason, and that `claude-worker backend codex
+  on` turns it on after the limit resets.
+- Exit 3 from a codex seat whose fallback is `parent`: run that seat with
+  `inherit-parent`. Keep routing the other worker seats to `claude-worker`.
+  Where the skill forbids the parent's vendor (the arena cross-judge), use the
+  next entry of the role's list instead.
+- Any other exit 3 (worker profile, provider key, sandbox commands): stop
+  routing to `claude-worker` for this task. Tell the user the reason that
+  `claude-worker` printed, run the seat with `inherit-parent` instead, and say
+  so in the reply.
 - A follow-up, retry, or next round always starts a fresh worker with a
   consolidated brief (the original brief, every later directive, and the prior
   report). Workers keep no state between runs.

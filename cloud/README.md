@@ -21,7 +21,7 @@ table, and the OpenCode Go workers.
 `apply.sh --cloud`, which installs:
 
 - `~/.claude/CLAUDE.md` and the pstack rules (`pstack-models.md`,
-  `pstack-workers.md`), with Opus as the main model;
+  `pstack-workers.md`), with Opus 5.6 (`claude-opus-5-6`) as the main model;
 - the pstack plugin;
 - the worker profile (`~/.claude-worker`) and `claude-worker`, linked into
   `/usr/local/bin`;
@@ -79,8 +79,9 @@ session can read the key.
 
 A codex seat uses the Codex login of the VM, and a VM starts with none. The
 login is per session: the VM and its `~/.codex/auth.json` go away with the
-session. Workers keep running without it: a codex seat exits 3, and pstack
-runs that seat on the parent model and says so.
+session. Workers keep running without it: the bulk codex seats run on
+`worker/deepseek-v4.1-flash-fast` (OpenCode Go), and the other codex seats on
+the parent model (see [`claude/README.md`](../claude/README.md#when-codex-cannot-run)).
 
 To log in, ask Claude in the session to run `codex login --device-auth` in
 the background and show you its link and one-time code. Open the link on any

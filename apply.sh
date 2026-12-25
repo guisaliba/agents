@@ -34,7 +34,9 @@ CLAUDE_ENABLE_YOU_SHOULD_KNOW="${CLAUDE_ENABLE_YOU_SHOULD_KNOW:-true}"
 CLOUD_BIN_DIR="${CLOUD_BIN_DIR:-/usr/local/bin}"
 CLAUDE_HOME="$HOME/.claude"
 CLAUDE_RULES_DIR="$CLAUDE_HOME/rules"
-CLAUDE_MAIN_MODEL="opus"
+# The main session model, by its full id: the alias "opus" resolves to a
+# different Opus in different Claude Code releases (2.1.358: claude-opus-5-6).
+CLAUDE_MAIN_MODEL="claude-opus-5-6"
 # Built-in Claude Code mod: https://code.claude.com/docs/en/interactive-mode#you-should-know-suggestions
 CLAUDE_YOU_SHOULD_KNOW_PLUGIN="cc-plugin-you-should-know@builtin"
 CLAUDE_MANAGED_RULES=(pstack-models.md pstack-workers.md)

@@ -1,7 +1,7 @@
 # Agents
 
 Claude Code agent stack with the [pstack](https://github.com/cursor/plugins/tree/main/pstack)
-workflow. Opus on the Claude Pro plan is the main session. pstack roles that
+workflow. Opus 5.6 (`claude-opus-5-6`) on the Claude Pro plan is the main session. pstack roles that
 name `worker/<alias>` run as separate worker processes on one of two backends:
 Codex (`codex exec` on the ChatGPT plan, GPT-6.2 Astra and Sol) or headless
 Claude Code on a second model provider (OpenCode Go). The role table puts

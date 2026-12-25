@@ -23,6 +23,7 @@
 #   claude-worker usage
 #   claude-worker eval <report.md>...
 #   claude-worker e2e --model worker/<alias>
+#   claude-worker backend codex on|off|status
 #
 # Exit status: 0 success, 1 worker run failed (eval: a check failed),
 #              2 usage error, 3 backend not configured (worker profile,
@@ -39,6 +40,12 @@ PROVIDER_FILE="${CLAUDE_WORKER_PROVIDER_FILE:-$REPO_DIR/claude/worker/provider.e
 WORKER_CONFIG_DIR="${CLAUDE_WORKER_CONFIG_DIR:-$HOME/.claude-worker}"
 STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/claude-worker"
 LEDGER="$STATE_DIR/runs.tsv"
+# While this file exists, the codex backend is off: every codex seat runs its
+# roster fallback. `claude-worker backend codex off` writes it, and so does a
+# codex run that hits the ChatGPT plan usage limit.
+CODEX_OFF_FILE="$STATE_DIR/codex-off"
+# Codex usage-limit messages (strings of codex-cli 0.177.4).
+CODEX_LIMIT_PATTERN="hit your usage limit|Usage limit reached|Quota exceeded|out of credits|UsageLimitReached"
 KEY_HELPER="$REPO_DIR/bin/claude-worker-key"
 CLAUDE_MIN_VERSION="2.1.259"
 DEFAULT_MAX_TURNS=80
@@ -90,8 +97,8 @@ codex_binary() {
   type -P codex || return 1
 }
 
-# Print "<backend>\t<model_id>\t<effort>\t<family>" for an alias, with or
-# without the worker/ prefix.
+# Print "<backend>\t<model_id>\t<effort>\t<family>\t<fallback>" for an alias,
+# with or without the worker/ prefix.
 resolve_alias() {
   local requested="${1#worker/}"
   python3 - "$ROSTER" "$requested" <<'PY'
@@ -103,11 +110,11 @@ for line in roster.read_text(encoding="utf-8").splitlines():
     if not line.strip() or line.startswith("#"):
         continue
     fields = line.split("\t")
-    if len(fields) != 6:
+    if len(fields) != 7:
         raise SystemExit(f"Invalid roster row in {roster}: {line!r}")
-    alias, backend, model_id, effort, family, _allowance = fields
+    alias, backend, model_id, effort, family, _allowance, fallback = fields
     if alias == requested:
-        print(f"{backend}\t{model_id}\t{effort}\t{family}")
+        print(f"{backend}\t{model_id}\t{effort}\t{family}\t{fallback}")
         raise SystemExit(0)
 raise SystemExit(1)
 PY
@@ -169,11 +176,27 @@ if missing:
 PY
 }
 
-require_codex() {
-  codex_binary >/dev/null || \
-    fail_config "the codex executable is not on PATH. Install the Codex CLI (npm install -g @openai/codex)."
-  codex_logged_in || \
-    fail_config "codex is not logged in. Run: codex login (on a headless machine: codex login --device-auth)."
+# Print why the codex backend cannot run a seat now, or nothing when it can.
+codex_unavailable_reason() {
+  if [[ -f "$CODEX_OFF_FILE" ]]; then
+    printf 'the codex backend is off (%s); turn it on with: claude-worker backend codex on' \
+      "$(head -n 1 -- "$CODEX_OFF_FILE")"
+  elif ! codex_binary >/dev/null; then
+    printf 'the codex executable is not on PATH; install the Codex CLI (npm install -g @openai/codex)'
+  elif ! codex_logged_in; then
+    printf 'codex is not logged in; run: codex login (on a headless machine: codex login --device-auth)'
+  fi
+}
+
+# Turn the codex backend off when a codex run hit the plan usage limit, so
+# later codex seats run their fallback without a codex call. Arguments: the
+# raw events file and the stderr file. Returns 0 when it turned codex off.
+codex_detect_usage_limit() {
+  local message
+  message="$(cat -- "$1" "$2" 2>/dev/null | grep -oE "[^\"]*($CODEX_LIMIT_PATTERN)[^\"]*" | head -n 1)" || return 1
+  [[ -n "$message" ]] || return 1
+  mkdir -p "$STATE_DIR"
+  printf 'usage limit on %s: %s\n' "$(date -u +%Y-%m-%dT%H:%MZ)" "$message" >"$CODEX_OFF_FILE"
 }
 
 # A writing seat owns one linked Git worktree (the pstack
@@ -205,6 +228,7 @@ acquire_write_lock() {
       fail_usage "another write seat took the lock first ($WRITE_LOCK)"
   fi
   printf '%s\n' "$$" >"$WRITE_LOCK/pid"
+  WRITE_LOCK_HELD=true
   trap 'rm -rf -- "$WRITE_LOCK"' EXIT
 }
 
@@ -324,6 +348,7 @@ codex_environment() {
 }
 
 command_run() {
+  RUN_ARGUMENTS=("$@")
   local alias="" dir="" brief="" report="" readonly=false
   local max_turns="$DEFAULT_MAX_TURNS" timeout_seconds="$DEFAULT_TIMEOUT"
   while [[ $# -gt 0 ]]; do
@@ -355,10 +380,25 @@ command_run() {
 
   [[ "$readonly" == true ]] || require_write_worktree "$dir"
 
-  local resolved backend model_id effort family
+  local resolved backend model_id effort family fallback fallback_from="" reason
   resolved="$(resolve_alias "$alias")" || \
     fail_usage "unknown worker alias: $alias. Run: claude-worker models"
-  IFS=$'\t' read -r backend model_id effort family <<<"$resolved"
+  IFS=$'\t' read -r backend model_id effort family fallback <<<"$resolved"
+  # A codex seat that codex cannot run now runs its roster fallback: another
+  # alias, or the parent model (exit 3, so the coordinator runs the seat).
+  if [[ "$backend" == codex ]]; then
+    reason="$(codex_unavailable_reason)"
+    if [[ -n "$reason" ]]; then
+      [[ "$fallback" != parent && "$fallback" != - ]] || \
+        fail_config "$reason. worker/${alias#worker/} has fallback parent: run this seat on the parent model"
+      printf 'claude-worker: %s. worker/%s runs on its fallback worker/%s.\n' "$reason" "${alias#worker/}" "$fallback" >&2
+      fallback_from="worker/${alias#worker/}"
+      alias="worker/$fallback"
+      resolved="$(resolve_alias "$alias")" || fail_config "roster fallback $alias is not in the roster"
+      IFS=$'\t' read -r backend model_id effort family fallback <<<"$resolved"
+      [[ "$backend" != codex ]] || fail_config "roster fallback $alias is a codex alias"
+    fi
+  fi
 
   local mode="write" sandbox=false
   if [[ "$readonly" == true ]]; then
@@ -391,7 +431,6 @@ command_run() {
       worker_environment
       ;;
     codex)
-      require_codex
       # codex exec has no turn limit; --timeout bounds the run. The Codex
       # sandbox is always on: read-only, or workspace-write with network
       # (as a claude write seat has). It keeps .git read-only, so a codex write
@@ -427,13 +466,28 @@ command_run() {
   ended="$(date +%s)"
 
   mkdir -p "$STATE_DIR"
+  local finalize_status=0
   python3 "$RUN_HELPER" finalize "$backend" "$raw" "$report" "$alias" "$model_id" "$effort" \
-    "$family" "$mode" "$sandbox" "$status" "$started" "$ended" "$dir" "$LEDGER"
+    "$family" "$mode" "$sandbox" "$status" "$started" "$ended" "$dir" "$LEDGER" \
+    "$fallback_from" || finalize_status=$?
+  # A codex seat that hit the usage limit turns codex off and runs again: the
+  # second run takes the roster fallback.
+  if [[ "$backend" == codex && "$finalize_status" -ne 0 ]] && codex_detect_usage_limit "$raw" "$errors"; then
+    printf 'claude-worker: codex hit the plan usage limit; the codex backend is now off (%s).\n' "$CODEX_OFF_FILE" >&2
+    if [[ "${WRITE_LOCK_HELD:-false}" == true ]]; then
+      rm -rf -- "$WRITE_LOCK"
+      trap - EXIT
+      WRITE_LOCK_HELD=false
+    fi
+    "$script_path" run "${RUN_ARGUMENTS[@]}"
+    return
+  fi
+  return "$finalize_status"
 }
 
 command_models() {
   printf 'provider: %s\n' "$(provider_setting WORKER_PROVIDER || printf unknown)"
-  printf 'ALIAS\tBACKEND\tMODEL_ID\tEFFORT\tFAMILY\tMONTHLY_ALLOWANCE_USD\n'
+  printf 'ALIAS\tBACKEND\tMODEL_ID\tEFFORT\tFAMILY\tMONTHLY_ALLOWANCE_USD\tFALLBACK\n'
   grep -v '^#' "$ROSTER" | grep -v '^[[:space:]]*$' | sed 's/^/worker\//'
 }
 
@@ -477,6 +531,11 @@ PY
 
   local codex_rows=false
   roster_has_backend codex && codex_rows=true
+  local codex_off=false
+  if [[ "$codex_rows" == true && -f "$CODEX_OFF_FILE" ]]; then
+    codex_off=true
+    printf 'warn  codex backend is off (%s); codex seats run their roster fallback\n' "$(head -n 1 -- "$CODEX_OFF_FILE")"
+  fi
   if [[ "$codex_rows" == true ]]; then
     DOCTOR_LABEL="codex executable on PATH (codex backend)"
     check codex_binary
@@ -489,7 +548,7 @@ PY
   if [[ "$live" == true ]]; then
     DOCTOR_LABEL="one live worker run on worker/$(provider_setting WORKER_SMOKE_ALIAS || printf unset)"
     check live_smoke_run "$(provider_setting WORKER_SMOKE_ALIAS)"
-    if [[ "$codex_rows" == true ]]; then
+    if [[ "$codex_rows" == true && "$codex_off" == false ]]; then
       DOCTOR_LABEL="one live worker run on worker/$CODEX_SMOKE_ALIAS"
       check live_smoke_run "$CODEX_SMOKE_ALIAS"
     fi
@@ -597,6 +656,26 @@ EOF
   [[ "$failures" -eq 0 ]]
 }
 
+# The codex backend switch. Off: every codex seat runs its roster fallback
+# with no codex call, until `on`. A codex usage limit also turns it off.
+command_backend() {
+  [[ "${1:-}" == codex ]] || fail_usage "backend takes: codex on|off|status"
+  case "${2:-status}" in
+    on) rm -f -- "$CODEX_OFF_FILE"; printf 'codex backend: on\n' ;;
+    off)
+      mkdir -p "$STATE_DIR"
+      printf 'turned off by hand on %s\n' "$(date -u +%Y-%m-%dT%H:%MZ)" >"$CODEX_OFF_FILE"
+      printf 'codex backend: off. Codex seats run their roster fallback (claude-worker models).\n' ;;
+    status)
+      if [[ -f "$CODEX_OFF_FILE" ]]; then
+        printf 'codex backend: off (%s)\n' "$(head -n 1 -- "$CODEX_OFF_FILE")"
+      else
+        printf 'codex backend: on\n'
+      fi ;;
+    *) fail_usage "backend takes: codex on|off|status" ;;
+  esac
+}
+
 command_usage() {
   [[ -f "$LEDGER" ]] || { printf 'No worker runs recorded yet (%s).\n' "$LEDGER"; return 0; }
   python3 - "$LEDGER" <<'PY'
@@ -625,6 +704,7 @@ case "${1:-}" in
   doctor) shift; command_doctor "$@" ;;
   usage) command_usage ;;
   e2e) shift; command_e2e "$@" ;;
+  backend) shift; command_backend "$@" ;;
   eval) shift; [[ $# -gt 0 ]] || fail_usage "eval needs one or more report.md paths"
     exec python3 "$RUN_HELPER" eval "$@" ;;
   __profile) (require_profile) ;;
