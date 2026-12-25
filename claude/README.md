@@ -110,13 +110,19 @@ claude-worker-key             # the apiKeyHelper; prints the key, or why it is m
   no hooks and no MCP servers, because those run outside the sandbox. Bash can
   write only to `$TMPDIR` and has no network. On Linux the sandbox needs
   `bwrap` and `socat`; without them a read-only run exits 3.
+- A write seat runs in its own Docker Sandboxes microVM (clone mode) when
+  `sbx` works on the host, and `claude-worker` brings the result back into the
+  worktree. Without `sbx`, the seat runs on the host and prints
+  `warning: isolation none`. The design, the hosts that support it, and the
+  install steps are in [`sandboxes.md`](sandboxes.md).
 - Every seat runs with `--permission-prompts none` and without the `Agent` and
   `WebSearch` tools, so a worker cannot fan out further.
 - The worker gets an explicit, small environment. The coordinator's
   `CLAUDECODE` and `ANTHROPIC_*` variables do not reach it.
 - Outputs per seat: `report.md`, `report.md.meta.json`,
   `report.md.stderr.log`, and the raw output: `report.md.raw.json` (claude)
-  or `report.md.events.jsonl` and `report.md.last.md` (codex). The ledger is
+  or `report.md.events.jsonl` and `report.md.last.md` (codex), plus
+  `report.md.sbx.log` for a claude write seat in a microVM. The ledger is
   `~/.local/state/claude-worker/runs.tsv`.
 
 ### Codex backend
@@ -217,3 +223,11 @@ this branch to `main`.
     background request to the session model. Disable it in `/plugin` for one
     session, or remove it from `configure_claude_main_profile` to stop it on
     every host.
+12. **Claude write seats in microVMs.** On a host with `sbx` (the Mac), run
+    `claude-worker doctor --live`. Expected: `ok    claude write-seat isolation:
+    Docker Sandboxes microVM (sbx)`, and the live sandbox write seat is `ok`.
+    Then `claude-worker e2e --model worker/minimax-m4`. Expected: every line
+    `ok`, and `"isolation": "sbx"` in the seat's meta file. Codex seats keep
+    `"isolation": "codex-sandbox"`. On a host without `sbx`, expected: a `warn`
+    line, and claude write seats still succeed.
+    Details: [`sandboxes.md`](sandboxes.md#validation).

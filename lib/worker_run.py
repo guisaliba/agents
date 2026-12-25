@@ -9,6 +9,7 @@ way.
 Usage:
   worker_run.py finalize <backend> <raw> <report> <alias> <model_id> <effort>
                 <family> <mode> <sandbox> <status> <started> <ended> <dir> <ledger>
+                <isolation> <sandbox_name>
   worker_run.py eval <report.md>...
 """
 
@@ -129,7 +130,7 @@ def _append_ledger(ledger, row):
 
 
 def finalize(backend, raw, report, alias, model_id, effort, family, mode, sandbox,
-             status, started, ended, directory, ledger):
+             status, started, ended, directory, ledger, isolation, sandbox_name):
     status = int(status)
     outcome = PARSERS[backend](raw, report)
     result = outcome.result
@@ -160,6 +161,11 @@ def finalize(backend, raw, report, alias, model_id, effort, family, mode, sandbo
         "family": family,
         "mode": mode,
         "sandbox": sandbox == "true",
+        # codex-sandbox (every codex seat), claude-code-sandbox (read-only
+        # claude seat), sbx (claude write seat in a Docker Sandboxes microVM),
+        # or none (claude write seat on the host).
+        "isolation": isolation,
+        "sandbox_name": sandbox_name or None,
         "exit_status": status,
         "succeeded": succeeded,
         "is_error": outcome.is_error,
@@ -304,7 +310,7 @@ def evaluate(report):
 
 
 def _main(argv):
-    if len(argv) == 16 and argv[1] == "finalize":
+    if len(argv) == 18 and argv[1] == "finalize":
         if argv[2] not in PARSERS:
             print(f"worker_run.py: unknown backend {argv[2]}", file=sys.stderr)
             return 2
