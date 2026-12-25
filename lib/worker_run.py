@@ -196,10 +196,11 @@ ABSOLUTE_PATH = re.compile(r"(?<![\w.:/-])(/(?:[\w.@+-]+/)*[\w.@+-]+)")
 
 def _section(report_text, name):
     """Text of a contract section: from its bold or heading label to the next one."""
-    # The number may sit outside or inside the bold label: "1. **Result**" or "**1. Result**".
+    # The number may sit outside or inside the bold label ("1. **Result**",
+    # "**1. Result**"), and so may the colon ("**Result**:", "**Result:**").
     number = r"(?:\d+\.\s*)?"
     pattern = re.compile(
-        rf"^\s*{number}(?:\*\*{number}{re.escape(name)}\*\*|#+\s*{number}{re.escape(name)})\s*:?(.*?)"
+        rf"^\s*{number}(?:\*\*{number}{re.escape(name)}:?\*\*|#+\s*{number}{re.escape(name)})\s*:?(.*?)"
         rf"(?=^\s*{number}(?:\*\*{number}[A-Z][^*\n]*\*\*|#+\s)|\Z)",
         re.MULTILINE | re.DOTALL | re.IGNORECASE,
     )

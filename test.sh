@@ -533,6 +533,11 @@ case "$mode" in
     printf '**Result**: done.\n\n**Evidence**: `python3 -m pytest -q` printed 1 passed.\n\n**Changed files**: %s\n\n**Open points**: none.\n' "$changed" >"$last"
     printf '%s\n' '{"type":"item.completed","item":{"id":"item_2","type":"agent_message","text":"see last message"}}' \
       '{"type":"turn.completed","usage":{"input_tokens":900,"cached_input_tokens":600,"output_tokens":70,"reasoning_output_tokens":30}}' ;;
+  colon)
+    printf 'fixed\n' >fix.py
+    printf '%s\n' '{"type":"item.completed","item":{"id":"item_1","type":"command_execution","command":"bash -lc '"'"'python3 -m pytest -q'"'"'","aggregated_output":"1 passed","exit_code":0,"status":"completed"}}'
+    printf '**Result:** done.\n\n**Evidence:**\n`python3 -m pytest -q` printed 1 passed.\n\n**Changed files:** fix.py\n\n**Open points:** none.\n' >"$last"
+    printf '%s\n' '{"type":"turn.completed","usage":{"input_tokens":10,"cached_input_tokens":0,"output_tokens":5}}' ;;
   numbered|numbered-hidden)
     printf 'fixed\n' >fix.py
     printf '%s\n' '{"type":"item.completed","item":{"id":"item_1","type":"command_execution","command":"bash -lc '"'"'python3 -m pytest -q'"'"'","aggregated_output":"1 passed","exit_code":0,"status":"completed"}}'
@@ -622,6 +627,12 @@ assert r["passed"] and r["cost"]["commands"] == 1' "$runs/report.md.eval.json"
   run_codex_worker run --model worker/sol-high --dir "$work" --brief "$runs/brief.md" --report "$runs/report.md" >/dev/null 2>&1 || true
   run_codex_worker eval "$runs/report.md" >"$runs/eval.out" 2>&1 || status=$?
   expect "eval reads contract sections numbered inside the bold label (**1. Result**)" bash -c \
+    '[[ "$0" == 0 ]] && grep -q "^PASS  6/6" "$1"' "$status" "$runs/eval.out"
+  git -C "$work" clean -qfd
+  echo colon >"$dir/mode"; status=0
+  run_codex_worker run --model worker/sol-high --dir "$work" --brief "$runs/brief.md" --report "$runs/report.md" >/dev/null 2>&1 || true
+  run_codex_worker eval "$runs/report.md" >"$runs/eval.out" 2>&1 || status=$?
+  expect "eval reads contract sections with the colon inside the bold label (**Result:**)" bash -c \
     '[[ "$0" == 0 ]] && grep -q "^PASS  6/6" "$1"' "$status" "$runs/eval.out"
   git -C "$work" clean -qfd
   echo numbered-hidden >"$dir/mode"; status=0
