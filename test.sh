@@ -129,6 +129,8 @@ found = {line.split(":", 1)[0] for line in open(sys.argv[1], encoding="utf-8")
 raise SystemExit(0 if roles <= found else 1)
 PY
 
+  expect "pstack-models.md carries the defaults marker (without it, pstack 0.15.51 asks for /setup-pstack)" \
+    grep -qx '# defaults: 3' "$REPO_DIR/claude/rules/pstack-models.md"
   expect "no retired OpenCode payload remains" bash -c \
     '! test -e "$0/opencode" -o -e "$0/plugins" -o -e "$0/mcps" -o -e "$0/shell/opencode.bash" -o -e "$0/skills.tsv"' "$REPO_DIR"
   expect "no provider-specific names outside the provider files" bash -c \

@@ -1,6 +1,7 @@
 # pstack model configuration. One line per role. Delete a line to fall back to the skill default.
 # Managed by guisaliba/agents apply.sh. Edit claude/rules/pstack-models.md there. Do not run /pstack:setup-pstack.
 # `<model> <effort>` runs a Claude subagent on the Claude Pro plan. `worker/<alias>` runs claude-worker (rules/pstack-workers.md).
+# defaults: 3
 # budget: large (xhigh)
 # Worker seats run on Codex (ChatGPT plan): astra = gpt-6.2-astra, sol = gpt-6.2-sol, the suffix is the reasoning effort.
 # Sol takes the complex, many-run, and read-only seats; Astra 6.2 the frequent write seats. While codex is off, each codex seat runs its roster fallback (claude-worker models).
