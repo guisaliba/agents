@@ -2,6 +2,10 @@
 
 ## Context
 
+- `adapter.md` is the part of the global instructions that applies only to
+  Claude Code, pstack, and ai-memory. apply.sh joins it to
+  [`core/policy.md`](../core/policy.md), which has no harness names, to make
+  `~/.claude/CLAUDE.md`.
 - `rules/` holds the two rule files that apply.sh copies to
   `~/.claude/rules/`. Claude Code loads every file in that directory into each
   main session.
@@ -27,7 +31,7 @@ this repository and run `./apply.sh` again.
 
 | Session | User-level instructions | Rules | Project `CLAUDE.md` |
 | --- | --- | --- | --- |
-| Main (`claude`) | `~/.claude/CLAUDE.md` (the repository `CLAUDE.md`) | `~/.claude/rules/*.md` | Loaded |
+| Main (`claude`) | `~/.claude/CLAUDE.md` (`core/policy.md` and `claude/adapter.md`) | `~/.claude/rules/*.md` | Loaded |
 | Worker, claude backend | `~/.claude-worker/CLAUDE.md` (the worker contract) | none | Loaded from the worker's checkout |
 | Worker, codex backend | The worker contract, put ahead of the brief | none | `AGENTS.md` from the worker's checkout (Codex) |
 

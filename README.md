@@ -119,14 +119,14 @@ store the OpenCode Go key as a network secret. The steps are in
 | RTK | v1.1.0 | `lib/rtk.bash` |
 | Bash entry point | | [shell/README.md](shell/README.md) |
 | Shared helpers | | [lib/README.md](lib/README.md) |
-| Global agent policy | | [CLAUDE.md](CLAUDE.md) |
+| Global agent policy | | [core/policy.md](core/policy.md), [claude/adapter.md](claude/adapter.md) |
 
 ## What apply.sh changes
 
 | Path | Owner | Content |
 | --- | --- | --- |
 | `~/.local/bin/claude` | Claude Code installer | Native Claude Code. |
-| `~/.claude/CLAUDE.md` | apply.sh | The repository `CLAUDE.md` plus a last `@RTK.md` line. The source has no import, because Claude Code resolves `@RTK.md` relative to the file and the repository has no `RTK.md`. |
+| `~/.claude/CLAUDE.md` | apply.sh | `core/policy.md`, then `claude/adapter.md`, then a last `@RTK.md` line. The sources have no import, because Claude Code resolves `@RTK.md` relative to the file and the repository has no `RTK.md`. |
 | `~/.claude/rules/{pstack-models,pstack-workers}.md` | apply.sh | Managed copies of `claude/rules/`. |
 | `~/.claude/rules/ai-memory.md` | ai-memory | Generated routing instructions. |
 | `~/.claude/settings.json` | shared | apply.sh sets `model`, adds `claude-worker` allow rules, and enables the built-in `cc-plugin-you-should-know@builtin` mod; ai-memory and RTK add hooks; the plugin manager adds the pstack entry to `enabledPlugins`. |
@@ -136,7 +136,7 @@ store the OpenCode Go key as a network secret. The steps are in
 | `~/.bash_aliases`, `~/.bash_profile` | apply.sh | Marked blocks only. The retired OpenCode block is removed. |
 
 When a managed copy (`CLAUDE.md`, a pstack rule, or the worker `CLAUDE.md`)
-differs from the repository file, apply.sh first copies it to
+differs from its repository source, apply.sh first copies it to
 `<file>.bak-<UTC timestamp>` next to it, then replaces it. A backup does not end in
 `.md`, so Claude Code does not load it as a rule.
 

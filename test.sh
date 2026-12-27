@@ -32,8 +32,12 @@ expect() {
 }
 file_contains() { grep -qF -- "$2" "$1"; }
 file_lacks() { ! grep -qF -- "$2" "$1"; }
-# The installed instructions file is the source plus the RTK import line.
-equals_source_with_rtk_import() { cmp -s <(cat "$1"; printf '\n@RTK.md\n') "$2"; }
+# The installed instructions file ($1) is the sources, joined, plus the RTK import line.
+is_sources_with_rtk_import() {
+  local installed="$1" source
+  shift
+  cmp -s <(for source in "$@"; do cat "$source"; printf '\n'; done; printf '@RTK.md\n') "$installed"
+}
 
 FIXTURE_ROOT="$(mktemp -d)"
 trap 'rm -rf -- "$FIXTURE_ROOT"' EXIT
@@ -58,7 +62,7 @@ static_checks() {
     'for k in WORKER_PROVIDER WORKER_ANTHROPIC_BASE_URL WORKER_MODELS_URL WORKER_BACKGROUND_MODEL WORKER_SMOKE_ALIAS WORKER_API_KEY_ENV_FILE WORKER_API_KEY_VARIABLE; do python3 -B "$0" env-value "$1" "$k" >/dev/null || exit 1; done' \
     "$HELPER" "$REPO_DIR/claude/worker/provider.env"
   expect "the instruction sources do not import RTK.md (apply.sh adds the import to the installed copy)" bash -c \
-    '! grep -qx "@RTK.md" "$0/CLAUDE.md" "$0/claude/worker/contract.md"' "$REPO_DIR"
+    'cd "$0" && cat core/policy.md claude/adapter.md claude/worker/contract.md >/dev/null && ! grep -qx "@RTK.md" core/policy.md claude/adapter.md claude/worker/contract.md' "$REPO_DIR"
   expect "no CLAUDE.md exists below the repository root (Claude Code loads nested CLAUDE.md files)" bash -c \
     '[[ -z "$(cd "$0" && git ls-files -- "*/CLAUDE.md")" ]]' "$REPO_DIR"
   expect "apply.sh requires Claude Code 2.1.287, the first release with the you-should-know mod" \
@@ -817,7 +821,7 @@ apply_fixtures() {
   expect "offline apply functions succeed" run_offline_apply
   expect "a differing managed file is backed up before it is replaced" bash -c \
     'set -- "$0"/.claude/CLAUDE.md.bak-*; [[ $# -eq 1 && -f "$1" ]] && grep -qx "# my own instructions" "$1"' "$home"
-  expect "~/.claude/CLAUDE.md is the repository CLAUDE.md plus the RTK import" equals_source_with_rtk_import "$REPO_DIR/CLAUDE.md" "$home/.claude/CLAUDE.md"
+  expect "~/.claude/CLAUDE.md is the policy, the Claude adapter, and the RTK import" is_sources_with_rtk_import "$home/.claude/CLAUDE.md" "$REPO_DIR/core/policy.md" "$REPO_DIR/claude/adapter.md"
   expect "managed rules are installed" bash -c \
     'for r in pstack-models.md pstack-workers.md; do cmp -s "$0/claude/rules/$r" "$1/.claude/rules/$r" || exit 1; done' \
     "$REPO_DIR" "$home"
@@ -838,7 +842,7 @@ d = json.load(open(sys.argv[1]))
 assert d["enabledPlugins"]["cc-plugin-you-should-know@builtin"] is True' "$home/.claude/settings.json"
   expect "worker settings do not enable the you-should-know mod" file_lacks "$home/.claude-worker/settings.json" 'you-should-know'
   expect "main settings carry no worker provider routing" file_lacks "$home/.claude/settings.json" 'ANTHROPIC_BASE_URL'
-  expect "~/.claude-worker/CLAUDE.md is the worker contract plus the RTK import" equals_source_with_rtk_import "$REPO_DIR/claude/worker/contract.md" "$home/.claude-worker/CLAUDE.md"
+  expect "~/.claude-worker/CLAUDE.md is the worker contract plus the RTK import" is_sources_with_rtk_import "$home/.claude-worker/CLAUDE.md" "$REPO_DIR/claude/worker/contract.md"
   expect "claude-worker and claude-worker-key are linked into ~/.local/bin" bash -c \
     '[[ "$(readlink "$0/claude-worker")" == "$1/claude-worker" && "$(readlink "$0/claude-worker-key")" == "$1/claude-worker-key" ]]' \
     "$home/.local/bin" "$REPO_DIR/bin"
@@ -958,8 +962,8 @@ cloud_fixtures() {
     'for c in prerequisites "claude-code min 2.1.259" rtk pstack "rtk-wire $1/.claude" "rtk-wire $1/.claude-worker"; do grep -qxF "$c" <<<"$0" || exit 1; done' "$output" "$home"
   expect "the cloud profile skips ai-memory and the Bash wrapper" bash -c \
     '! grep -qE "AI-MEMORY|SHELL-BLOCK" <<<"$0"' "$output"
-  expect "the cloud profile installs the instructions and rules" bash -c \
-    'equals() { cmp -s <(cat "$1"; printf "\n@RTK.md\n") "$2"; }; equals "$0/CLAUDE.md" "$1/.claude/CLAUDE.md" && cmp -s "$0/claude/rules/pstack-models.md" "$1/.claude/rules/pstack-models.md"' "$REPO_DIR" "$home"
+  expect "the cloud profile installs the instructions" is_sources_with_rtk_import "$home/.claude/CLAUDE.md" "$REPO_DIR/core/policy.md" "$REPO_DIR/claude/adapter.md"
+  expect "the cloud profile installs the rules" cmp -s "$REPO_DIR/claude/rules/pstack-models.md" "$home/.claude/rules/pstack-models.md"
   expect "the cloud profile does not enable the you-should-know mod" file_lacks "$home/.claude/settings.json" 'you-should-know'
   expect "the cloud profile allows claude-worker runs" grep -qF 'Bash(claude-worker run *)' "$home/.claude/settings.json"
   expect "the cloud profile links claude-worker into the cloud bin directory" bash -c \
@@ -1167,8 +1171,8 @@ machine_checks() {
 import json, sys
 assert json.load(open(sys.argv[1]))["enabledPlugins"]["cc-plugin-you-should-know@builtin"] is True' "$home/.claude/settings.json"
   expect "pstack plugin is installed" bash -c 'claude plugin list 2>/dev/null | grep -q "pstack@cursor-plugins"'
-  expect "~/.claude/CLAUDE.md is the repository CLAUDE.md plus the RTK import" equals_source_with_rtk_import "$REPO_DIR/CLAUDE.md" "$home/.claude/CLAUDE.md"
-  expect "~/.claude-worker/CLAUDE.md is the worker contract plus the RTK import" equals_source_with_rtk_import "$REPO_DIR/claude/worker/contract.md" "$home/.claude-worker/CLAUDE.md"
+  expect "~/.claude/CLAUDE.md is the policy, the Claude adapter, and the RTK import" is_sources_with_rtk_import "$home/.claude/CLAUDE.md" "$REPO_DIR/core/policy.md" "$REPO_DIR/claude/adapter.md"
+  expect "~/.claude-worker/CLAUDE.md is the worker contract plus the RTK import" is_sources_with_rtk_import "$home/.claude-worker/CLAUDE.md" "$REPO_DIR/claude/worker/contract.md"
   expect "managed rules are current" bash -c \
     'for r in pstack-models.md pstack-workers.md; do cmp -s "$0/claude/rules/$r" "$1/.claude/rules/$r" || exit 1; done' \
     "$REPO_DIR" "$home"
