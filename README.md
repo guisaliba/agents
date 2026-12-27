@@ -120,6 +120,7 @@ store the OpenCode Go key as a network secret. The steps are in
 | Bash entry point | | [shell/README.md](shell/README.md) |
 | Shared helpers | | [lib/README.md](lib/README.md) |
 | Global agent policy | | [core/policy.md](core/policy.md), [claude/adapter.md](claude/adapter.md) |
+| Facts for agents that work on this repository | | [AGENTS.md](AGENTS.md) |
 
 ## What apply.sh changes
 

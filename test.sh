@@ -63,6 +63,8 @@ static_checks() {
     "$HELPER" "$REPO_DIR/claude/worker/provider.env"
   expect "the instruction sources do not import RTK.md (apply.sh adds the import to the installed copy)" bash -c \
     'cd "$0" && cat core/policy.md claude/adapter.md claude/worker/contract.md >/dev/null && ! grep -qx "@RTK.md" core/policy.md claude/adapter.md claude/worker/contract.md' "$REPO_DIR"
+  expect "the root CLAUDE.md only imports AGENTS.md (the policy must not load twice in this repository)" \
+    cmp -s <(printf '@AGENTS.md\n') "$REPO_DIR/CLAUDE.md"
   expect "no CLAUDE.md exists below the repository root (Claude Code loads nested CLAUDE.md files)" bash -c \
     '[[ -z "$(cd "$0" && git ls-files -- "*/CLAUDE.md")" ]]' "$REPO_DIR"
   expect "apply.sh requires Claude Code 2.1.287, the first release with the you-should-know mod" \
@@ -128,7 +130,7 @@ raise SystemExit(0 if roles <= found else 1)
 PY
 
   expect "no retired OpenCode payload remains" bash -c \
-    '! test -e "$0/opencode" -o -e "$0/plugins" -o -e "$0/mcps" -o -e "$0/shell/opencode.bash" -o -e "$0/skills.tsv" -o -e "$0/AGENTS.md"' "$REPO_DIR"
+    '! test -e "$0/opencode" -o -e "$0/plugins" -o -e "$0/mcps" -o -e "$0/shell/opencode.bash" -o -e "$0/skills.tsv"' "$REPO_DIR"
   expect "no provider-specific names outside the provider files" bash -c \
     '! grep -rIn -E "go-worker|go-key|claude-go|(^|[^a-z-])go/[a-z]" "$0/apply.sh" "$0/lib" "$0/bin" "$0/shell" "$0/claude/rules" "$0/claude/worker/contract.md"' "$REPO_DIR"
 }
