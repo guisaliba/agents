@@ -1,11 +1,11 @@
 # Proposal: personal setup
 
-Status: proposal. It binds [the core design](02-core-design.md) to this
+Status: accepted. Step 1 is done. Steps 2 to 4 are open. This document binds [the core design](02-core-design.md) to this
 repository. It keeps Claude Code, pstack, `claude-worker`, ai-memory, and RTK.
 
 ## Current state
 
-Measured on 2026-12-27 in a cloud session. A workstation also loads the generated `ai-memory.md` rule.
+Measured on 2026-12-27 in a cloud session, before step 1. A workstation also loads the generated `ai-memory.md` rule.
 
 | # | Fact | Effect |
 | --- | --- | --- |
@@ -18,7 +18,7 @@ Measured on 2026-12-27 in a cloud session. A workstation also loads the generate
 
 ## Changes
 
-### Step 1. Separate policy, adapter, and repository facts
+### Step 1. Separate policy, adapter, and repository facts (done)
 
 Fixes F1, F2, F3, F6.
 

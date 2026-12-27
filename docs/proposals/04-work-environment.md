@@ -1,6 +1,6 @@
 # Proposal: work environment
 
-Status: draft. It binds [the core design](02-core-design.md) to an environment
+Status: accepted as the generic design. It binds [the core design](02-core-design.md) to an environment
 with its own harness, rules, providers, and spec flow. It contains no company
 facts, because this repository is public. Keep each completed copy inside the
 company.
@@ -22,6 +22,7 @@ When two rules conflict, the higher one wins. Record the conflict. Do not work a
 ## Boundaries
 
 - Code, logs, prompts, and transcripts stay in approved tools and providers.
+- These never enter a prompt: secrets and tokens, personal data, access and permission data, and confidential company information outside the development workflow. A hook enforces this where the harness has one. A rule text alone is not a control.
 - No personal account, API key, plugin, or memory service.
 - Managed files are read-only for the overlay.
 - Production access is read-only and goes through approved tools.
@@ -45,6 +46,24 @@ the inventory step. Each row adds one artifact and one exit check.
 
 The last row closes the loop. It is the most valuable part: the company
 incidents build an eval set that no public benchmark has.
+
+### Learning loop when fixes have no incident label
+
+Many teams do not mark a fix as "caused by an incident". Then the agent
+proposes the label and a person confirms it.
+
+1. **Collect.** List merged changes that look like a fix: `fix`, `hotfix`, or `revert` in the title or branch, a release branch as target, or a linked bug ticket.
+2. **Classify.** The agent gives each one a label (`incident`, `defect`, `not a fix`, `unknown`) and quotes the evidence. No evidence means `unknown`.
+3. **Trace.** Find the change that introduced the defect: run `git blame` on the lines that the fix removed. This is the SZZ algorithm. It is noisy, and it finds nothing when a fix only adds lines.
+4. **Confirm.** A person accepts or corrects each label. Record accepted / proposed. That number is the precision of the classifier, and it tells you how much review the next batch needs.
+5. **Route.** Each confirmed defect goes to one place:
+   - The fix has a test that fails before it: a benchmark task.
+   - A reviewer could see the defect in the diff that introduced it: a review case.
+   - Neither: a gap in the check command. Write the missing check first.
+
+Store the change id, the label, and the test. Do not store names, and do not
+score people. Incident text can contain customer data, so use the diff and the
+test, not the incident text.
 
 ## Files
 
@@ -71,9 +90,14 @@ incidents build an eval set that no public benchmark has.
 | 2. Pilot | One repository: loop A, `AGENTS.md`, verified rows of the environment map | The check command passes in CI and locally |
 | 3. Baseline | 15 tasks, current company setup, two equal runs | You know the variation between equal runs |
 | 4. Compare | Company setup against company setup plus overlay | The decision rule in the core design gives a result |
-| 5. Share | Show the numbers to the team. Offer the eval set first. | The team decides |
+| 5. Promote | Move each part that showed a gain into the company framework, one part at a time | The framework owner accepts it, and the gain repeats for a second developer in a second repository |
 
 Phase 4 can show no gain. Then keep loop A and the eval set, and remove the overlay text.
+
+Phase 4 measures the overlay as one unit. Before you promote one part, run the
+benchmark again without that part (an **ablation**). If the result does not
+change, do not promote the part. The same test tells you which part of the
+company framework a new part can replace.
 
 ## Should you point the work agent at this repository
 
@@ -154,12 +178,13 @@ Resolve a conflict in this order:
 
 The result is one document. The Gist and this draft then become history.
 
-## Open questions
+## Questions to answer first
 
-Only you or the company can answer these:
+Only you or the company can answer these. Keep the answers in `binding.md`,
+inside the company:
 
 - Which harness and version does the company use, and does it have a headless mode? Loop C needs one.
 - Which instruction files does it read, and which are managed?
 - Can a personal overlay exist at all, or must each change go through the team that owns the ADLC?
 - Which data class can enter a prompt?
-- Do incidents link to the pull request that caused them? The learning loop needs that link.
+- Do incidents link to the pull request that caused them? If not, use [the inferred labels](#learning-loop-when-fixes-have-no-incident-label).
