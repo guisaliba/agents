@@ -87,5 +87,5 @@ these documents against the repository on 2026-12-27.
 
 - It reported 8 findings. The documents now include the corrections for 6 of them and for the correct parts of the other 2.
 - Rejected: "the `# defaults: 3` fact is not proven". The reviewer could not read the plugin. The installed pstack 0.15.51 contains the rule.
-- Partly rejected: "remove the context lines from the policy". They stay, because the core must work without pstack.
+- Partly rejected: "remove the context lines from the policy". Two of the six stay, because the core must work without pstack.
 - The Codex reviewers of the interrogate panel did not run. This container has no Codex login.

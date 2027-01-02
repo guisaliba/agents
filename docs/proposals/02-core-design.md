@@ -19,7 +19,7 @@ To change the harness, write a new adapter. The core does not change.
 
 | Layer | Content | Loaded | Limit |
 | --- | --- | --- | --- |
-| 1. Policy | Language, evidence rules, delivery rules, context rules | Always | 60 lines |
+| 1. Policy | Definition of done, scope, decisions, evidence, report style, context | Always | 60 lines |
 | 2. Repository facts | `AGENTS.md`: exact commands, edges, traps | Always, in that repository | 100 lines |
 | 3. Procedures | Skills (`SKILL.md`) | On demand | 500 lines each |
 | 4. Environment map | Need, tool, access, risk | On demand | One table |
@@ -59,13 +59,16 @@ boundary:
 
 ```markdown
 ## Context
-- Load the working set only: the goal, the contract, the definition, its callers, its test.
-- Search for a symbol first, then read the lines around it. Do not read a full directory.
-- Use a read-only scout when the search output is large and the answer is small.
-- A scout returns `path:line` and the exact definition, not a summary. Open each cited line before you act on it.
-- Send long command output to a file. Read the part that you need.
-- One task, one session. Between tasks, write the open state to a file and start again.
+
+- For a wide search, use a read-only scout that returns `path:line` and the exact lines. Open each line before you act on it.
+- Send long output to a file and read the part that you need.
 ```
+
+The first version had six lines. Four are gone: current models read selectively
+and compact without a reminder, and
+[Anthropic](https://code.claude.com/docs/en/best-practices) now calls "manage the
+context aggressively" old advice. "Start a new session between tasks" stays true,
+but the person does it, not the agent.
 
 ## Verification and evals
 
